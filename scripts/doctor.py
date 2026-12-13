@@ -1,0 +1,193 @@
+#!/usr/bin/env python3
+"""Environment & dependency checkup for Unlimited Video Asset.
+
+Checks Python, ffmpeg, ffprobe, yt-dlp, required ffmpeg filters,
+configured stock API keys (without printing values), zero-key sources,
+cache writability, and optional live network reachability.
+
+Examples:
+  doctor.py
+  doctor.py --json
+  doctor.py --network
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+from _common import USER_AGENT, cache_dir
+
+REQUIRED_FILTERS = ("overlay", "scale", "crop", "zoompan", "fade", "gblur", "amix", "silencedetect")
+STOCK_KEYS = {
+    "pexels": "PEXELS_API_KEY",
+    "pixabay": "PIXABAY_API_KEY",
+    "unsplash": "UNSPLASH_ACCESS_KEY",
+}
+NETWORK_PROBES = {
+    "wikimedia": "https://commons.wikimedia.org/w/api.php?action=query&meta=siteinfo&format=json",
+    "nasa": "https://images-api.nasa.gov/search?q=earth&page_size=1",
+    "archive": "https://archive.org/advancedsearch.php?q=nasa&rows=1&output=json",
+}
+
+
+def _cmd_version(binary: str, flag: str = "-version") -> str | None:
+    path = shutil.which(binary)
+    if not path:
+        return None
+    try:
+        out = subprocess.check_output([path, flag], stderr=subprocess.STDOUT, text=True, timeout=10)
+        return out.strip().splitlines()[0] if out.strip() else "installed"
+    except Exception:
+        return "installed (version check failed)"
+
+
+def _check_ffmpeg_filters() -> dict[str, bool]:
+    path = shutil.which("ffmpeg")
+    if not path:
+        return {f: False for f in REQUIRED_FILTERS}
+    try:
+        out = subprocess.check_output([path, "-hide_banner", "-filters"], stderr=subprocess.STDOUT, text=True, timeout=10)
+    except Exception:
+        return {f: False for f in REQUIRED_FILTERS}
+    present = set()
+    for line in out.splitlines():
+        parts = line.strip().split()
+        if len(parts) >= 2:
+            present.add(parts[1])
+    return {f: (f in present) for f in REQUIRED_FILTERS}
+
+
+def _check_cache_writable() -> tuple[bool, str]:
+    cdir = cache_dir()
+    try:
+        cdir.mkdir(parents=True, exist_ok=True)
+        probe = cdir / ".doctor-write-test"
+        probe.write_text("ok", encoding="utf-8")
+        probe.unlink()
+        return True, str(cdir)
+    except Exception as exc:
+        return False, f"{cdir}: {exc}"
+
+
+def _check_network() -> dict[str, dict[str, Any]]:
+    results: dict[str, dict[str, Any]] = {}
+    for name, url in NETWORK_PROBES.items():
+        req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+        try:
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                results[name] = {"ok": 200 <= resp.status < 400, "status": resp.status}
+        except Exception as exc:
+            results[name] = {"ok": False, "error": str(exc)}
+    return results
+
+
+def run_checkup(check_network: bool = False) -> dict[str, Any]:
+    ffmpeg_ver = _cmd_version("ffmpeg", "-version")
+    ffprobe_ver = _cmd_version("ffprobe", "-version")
+    ytdlp_ver = _cmd_version("yt-dlp", "--version")
+    filters = _check_ffmpeg_filters()
+    cache_ok, cache_info = _check_cache_writable()
+
+    api_sources = {name: bool(os.environ.get(env)) for name, env in STOCK_KEYS.items()}
+    keyless_sources = ["wikimedia", "nasa", "archive"]
+
+    hints: list[str] = []
+    if not ffmpeg_ver or not ffprobe_ver:
+        hints.append("Install ffmpeg/ffprobe: `brew install ffmpeg` (macOS) or `sudo apt-get install ffmpeg` (Debian/Ubuntu).")
+    if not ytdlp_ver:
+        hints.append("Install yt-dlp for YouTube/web clipping: `pip install -U yt-dlp` or `brew install yt-dlp`.")
+    if not any(api_sources.values()):
+        hints.append(
+            "Zero-key sources (wikimedia, nasa, archive) work immediately. "
+            "Optionally export PEXELS_API_KEY, PIXABAY_API_KEY, or UNSPLASH_ACCESS_KEY for stock libraries."
+        )
+
+    missing_filters = [k for k, v in filters.items() if not v]
+    if ffmpeg_ver and missing_filters:
+        hints.append(f"Some ffmpeg filters are unavailable: {', '.join(missing_filters)}")
+
+    report: dict[str, Any] = {
+        "ok": bool(ffmpeg_ver and ffprobe_ver and cache_ok),
+        "python": sys.version.split()[0],
+        "binaries": {
+            "ffmpeg": {"installed": bool(ffmpeg_ver), "version": ffmpeg_ver},
+            "ffprobe": {"installed": bool(ffprobe_ver), "version": ffprobe_ver},
+            "yt-dlp": {"installed": bool(ytdlp_ver), "version": ytdlp_ver},
+        },
+        "ffmpeg_filters": filters,
+        "sources": {
+            "zero_key_ready": keyless_sources,
+            "stock_api_keys_configured": api_sources,
+            "yt_dlp_ready": bool(ytdlp_ver),
+        },
+        "cache": {"writable": cache_ok, "path": cache_info},
+        "hints": hints,
+    }
+    if check_network:
+        report["network"] = _check_network()
+    return report
+
+
+def print_human(report: dict[str, Any]) -> None:
+    def badge(ok: bool) -> str:
+        return "OK  " if ok else "MISS"
+
+    print("Unlimited Video Asset — Environment Checkup")
+    print("=" * 45)
+    print(f"[OK  ] Python:  {report['python']}")
+    for name, info in report["binaries"].items():
+        status = badge(info["installed"])
+        detail = info["version"] or "not found"
+        print(f"[{status}] {name:<8} {detail}")
+
+    missing_f = [k for k, v in report["ffmpeg_filters"].items() if not v]
+    print(f"[{badge(not missing_f)}] Filters: {'all required filters ready' if not missing_f else 'missing: ' + ', '.join(missing_f)}")
+    print(f"[{badge(report['cache']['writable'])}] Cache:   {report['cache']['path']}")
+
+    print("\nAsset Sources:")
+    print(f"  Zero-key ready: {', '.join(report['sources']['zero_key_ready'])}")
+    for src, configured in report["sources"]["stock_api_keys_configured"].items():
+        env = STOCK_KEYS[src]
+        print(f"  {src:<10} {'configured' if configured else f'not set (export {env})'}")
+    print(f"  {'yt-dlp':<10} {'ready (1,000+ sites)' if report['sources']['yt_dlp_ready'] else 'install yt-dlp to enable'}")
+
+    if "network" in report:
+        print("\nNetwork Probes:")
+        for src, res in report["network"].items():
+            print(f"  [{badge(res['ok'])}] {src}: {res.get('status') or res.get('error')}")
+
+    if report["hints"]:
+        print("\nRecommendations:")
+        for h in report["hints"]:
+            print(f"  - {h}")
+
+    print("\nOverall status:", "READY" if report["ok"] else "NEEDS ATTENTION")
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--json", action="store_true", help="Output machine-readable JSON")
+    parser.add_argument("--network", action="store_true", help="Also probe zero-key API endpoints over the network")
+    args = parser.parse_args(argv)
+
+    report = run_checkup(check_network=args.network)
+    if args.json:
+        print(json.dumps(report, indent=2))
+    else:
+        print_human(report)
+    return 0 if report["ok"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
