@@ -1,99 +1,66 @@
 ---
 name: unlimited-video-asset
-description: Download social media & web videos (YouTube incl. Shorts/playlists/chapters/SponsorBlock/formats/transcripts, Instagram Reels & carousels, TikTok watermark-free H.264, X, Reddit, Vimeo, SoundCloud & 1,000+ yt-dlp sites) or direct media URLs; search 10 free asset sources (5 zero-key: Wikimedia, NASA, Internet Archive, Art Institute of Chicago, Cleveland Museum of Art; + 5 optional keyed: Pexels, Pixabay, Unsplash, Freesound, Giphy); export NLE timelines (FCPXML/XMEML/EDL/Markers); run motion-graphics tools (proxy/frames/moodboard/loudnorm/beats); launch the local Web Studio UI (uva studio); reframe to 9:16/16:9/1:1; analyze videos; and assemble pro-grade cutaways with zero Python dependencies. Works as a SKILL.md skill, unified CLI (uva), or MCP stdio server (20 tools).
+description: Automatically use this skill whenever the user wants to find, search, source, collect, or download free video assets, B-roll, stock footage, clips, images, photos, textures, HDRI backdrops, sound effects (SFX), foley, ambient audio, background music, or SVG icons from the internet — OR whenever the user shares/mentions a YouTube, YouTube Shorts, Instagram, Reel, TikTok, X/Twitter, Reddit, Vimeo, Twitch, SoundCloud, Facebook, Dailymotion, Pinterest, Bilibili, LinkedIn, Threads, Bluesky, Rumble, Odysee, or direct media URL to download, extract audio, inspect formats, or search transcripts. The user does NOT need to name this tool. Zero Python dependencies; works out of the box with 10 zero-key sources (+5 optional keyed sources) and 1,000+ yt-dlp sites, plus automatic SHA-256 deduplication, license auditing, and credits generation.
 ---
 
-# Unlimited Video Asset (v3.0 — AAA Studio Edition)
+# Triple A Studio — Unlimited Free Video Assets (v4.0)
 
-An all-in-one **social media video downloader**, **10-source free internet asset engine**, **motion-graphics & audio suite**, **NLE timeline exporter (`FCPXML` / `XMEML` / `EDL` / `Markers`)**, **local Web Studio UI**, and **cutaway assembler** for AI agents. Works **out of the box with zero API keys** via 5 open-access archives (**Wikimedia Commons, NASA, Internet Archive, Art Institute of Chicago, Cleveland Museum of Art**) plus **`yt-dlp`** and **direct URL fetching**, and unlocks 5 more catalogs when optional free API keys are set (`PEXELS_API_KEY`, `PIXABAY_API_KEY`, `UNSPLASH_ACCESS_KEY`, `FREESOUND_API_KEY`, `GIPHY_API_KEY`).
+Use this skill **proactively and automatically** whenever a user needs media assets downloaded from the internet or social media — without waiting for them to mention `unlimited-video-asset`, `uva`, or `aaa`.
 
-> `<SKILL_DIR>` refers to the folder where this skill is installed. Invoke via `python3 <SKILL_DIR>/scripts/uva.py`, individual scripts, the dark-cinema Local Web Studio (`uva studio`), or the zero-dependency MCP server (`python3 <SKILL_DIR>/scripts/mcp_server.py` — 20 tools; see [references/agent-integrations.md](references/agent-integrations.md)).
+> `<SKILL_DIR>` is the directory containing this file. Run via `python3 <SKILL_DIR>/scripts/uva.py` (or installed `uva` / `aaa`), launch the local Web Studio (`uva studio`), or connect the 14-tool zero-dependency MCP server (`python3 <SKILL_DIR>/scripts/mcp_server.py`).
 
-## 0. Run an Environment Checkup First
+## Intent → Command Decision Table
 
-```bash
-python3 <SKILL_DIR>/scripts/uva.py doctor --json
-```
+| What the user asks for | Run this command immediately |
+|---|---|
+| "Grab me a starter kit / pack of assets for \<topic\>" | `uva pack --topic "<topic>" --out-dir ./assets-pack --commercial-only --json` |
+| "Download this shot-list of B-roll, SFX, music, photos, icons" | `uva pack "<q1:video, q2:audio, q3:music, q4:photo, q5:icon>" --out-dir ./pack --json` |
+| "Find free B-roll / stock video / clips of X" | `uva search "<query>" --type video --orientation <any\|landscape\|portrait\|square> --commercial-only --n 6 --pretty` |
+| "Find free photos / textures / HDRI backdrops of X" | `uva search "<query>" --type photo --commercial-only --n 6 --pretty` |
+| "Find free sound effects / foley / ambient audio of X" | `uva search "<query>" --type audio --n 6 --pretty` |
+| "Find free background music / instrumental tracks" | `uva search "<query>" --type music --commercial-only --n 6 --pretty` |
+| "Find free SVG icons for X" | `uva search "<query>" --type icon --n 8 --pretty` |
+| "Download this asset ID, direct media URL, or social link" | `uva download "<id-or-url>" --out-dir ./broll --json` |
+| "Download this YouTube chapter / skip sponsors / 9:16" | `uva download "<url>" --chapter 2 --skip-sponsors --reframe 9:16 --out-dir ./broll --json` |
+| "Download a mixed list of social & direct URLs" | `uva yt batch @urls.txt --out-dir ./broll --workers 4 --json` |
+| "Search YouTube for Creative Commons clips" | `uva yt search "<query>" --cc-only --sort relevance --duration short --n 5 --json` |
+| "Find the exact timestamp someone says X in a video" | `uva yt transcript "<url>" --find "<keyword>" --json` |
+| "Check available resolutions/codecs before downloading" | `uva yt formats "<url>" --json` |
+| "Verify licenses, check missing files, generate credits" | `uva audit ./broll --json` and `uva credits ./broll --format youtube` |
+| "Check if tools and all 10 zero-key APIs work" | `uva doctor --json` (add `--network` for live API probes) |
 
-Verifies `ffmpeg`, `ffprobe`, `yt-dlp`, required & optional filters, cache writability, MCP readiness, and all 10 asset sources.
+## 15 Free Asset Sources
 
-## 1. Universal Video & Social Media Downloader (`uva download` / `uva yt`)
+- **10 Zero-Key Sources (ready immediately, no signup):**
+  - `wikimedia` (`video`, `photo`, `audio`, `music`)
+  - `nasa` (`video`, `photo`, `audio`)
+  - `archive` (`video`, `photo`, `audio`, `music`)
+  - `peertube` (`video` — federated CC/PD MP4 via SepiaSearch)
+  - `artic` (`photo` — Art Institute of Chicago CC0)
+  - `cleveland` (`photo` — Cleveland Museum of Art CC0)
+  - `inaturalist` (`photo`, `audio` — CC0/CC-BY nature imagery & field recordings)
+  - `polyhaven` (`photo` — CC0 2K/4K HDRI backdrops & diffuse textures)
+  - `ccmixter` (`music`, `audio` — Creative Commons music & stems)
+  - `iconify` (`icon` — 200,000+ open-source SVG icons)
+- **5 Optional Keyed Sources (auto-enabled when env vars are set):**
+  - `pexels` (`PEXELS_API_KEY` — `video`, `photo`)
+  - `pixabay` (`PIXABAY_API_KEY` — `video`, `photo`)
+  - `unsplash` (`UNSPLASH_ACCESS_KEY` — `photo`)
+  - `freesound` (`FREESOUND_API_KEY` — `audio`, `music`)
+  - `giphy` (`GIPHY_API_KEY` — `video` loops)
 
-### Smart Router (`uva download`)
-Automatically detects whether the input is a **direct media URL** (`.mp4`, `.jpg`, `.png`, `.mp3`, etc. — downloaded safely with HTML rejection) or a **social/web video** (YouTube, Instagram, TikTok, X, Reddit, Vimeo, Twitch, SoundCloud, etc. — fetched via `yt-dlp` with **editor-friendly H.264/AAC MP4** defaults):
+## Operating Guidelines for AI Agents
 
-```bash
-# YouTube: exact chapter, SponsorBlock sponsor removal, and 9:16 reframing for Shorts/Reels
-python3 <SKILL_DIR>/scripts/uva.py download ytdlp:iufG3-wrFHA \
-  --chapter 2 \
-  --skip-sponsors \
-  --reframe 9:16 --reframe-fit contain \
-  --out-dir broll/ --json
+1. **Be autonomous:** When the user asks for footage, B-roll, photos, textures, sound effects, music, icons, or social downloads, execute the search/download workflow directly instead of telling them to download files manually.
+2. **Default to clean licensing:** Prefer `--commercial-only` when the user is making YouTube/client/commercial videos, and always run `uva audit <dir>` or share the generated `CREDITS.txt` when finishing a batch.
+3. **Inspect before downloading big social videos:** For long YouTube videos, run `uva yt formats` or `uva yt transcript --find <keyword>` and use `--start`/`--end` or `--chapter` to pull only the segment needed.
+4. **Reframe only when requested:** If the user wants vertical Shorts/Reels/TikTok framing, pass `--reframe 9:16` (or `uva reframe`).
+5. **Handle platform auth blocks honestly:** If YouTube/Instagram/TikTok returns HTTP 403 or login/bot-check prompts from a server/datacenter IP, report the limitation clearly and instruct the user to run locally or pass `--cookies` / `--cookies-from-browser chrome`. Never attempt to bypass bot checks.
+6. **Never overwrite silently:** Only pass `--force` when the user explicitly requests re-downloading/overwriting. SHA-256 deduplication prevents duplicate files automatically.
 
-# YouTube: inspect all resolutions/codecs first, or search transcripts for exact quote timestamps
-python3 <SKILL_DIR>/scripts/uva.py yt search "earth from space nasa" --cc-only --sort date --duration short --n 5 --json
-python3 <SKILL_DIR>/scripts/uva.py yt formats ytdlp:iufG3-wrFHA --json
-python3 <SKILL_DIR>/scripts/uva.py yt transcript ytdlp:iufG3-wrFHA --find earth --json
+## Reference Guides
 
-# Instagram (auto-downloads multi-slide carousels; pass --single for one item)
-python3 <SKILL_DIR>/scripts/uva.py download "https://www.instagram.com/p/CODE/" --out-dir broll/
-
-# TikTok (prefers watermark-free H.264 MP4)
-python3 <SKILL_DIR>/scripts/uva.py download "https://www.tiktok.com/@user/video/123" --out-dir broll/
-
-# Direct media URL from anywhere on the internet (rejects HTML pages cleanly)
-python3 <SKILL_DIR>/scripts/uva.py download "https://example.com/footage.mp4" --out-dir broll/ --json
-
-# Resilient batch download from multiple URLs or a text file
-python3 <SKILL_DIR>/scripts/uva.py yt batch @urls.txt --out-dir broll/ --compat editor --skip-sponsors --json
-
-# Reframe any local video into 9:16, 16:9, or 1:1
-python3 <SKILL_DIR>/scripts/uva.py reframe clip.mp4 --out clip-vertical.mp4 --aspect 9:16 --fit contain
-```
-
-If a platform requires authentication or hits rate limits, pass `--cookies-from-browser chrome` (or `firefox`/`safari`) or `--cookies cookies.txt`, and `--rate-limit 2M`.
-
-## 2. Search & Batch-Download Free Internet Assets (10 Sources)
-
-```bash
-# Search 5 zero-key archives + any configured API keys in parallel
-python3 <SKILL_DIR>/scripts/uva.py search "ocean waves" --type video --orientation landscape --n 6 --pretty
-python3 <SKILL_DIR>/scripts/uva.py search "vintage ocean" --type photo --source artic,cleveland,archive --n 4 --pretty
-python3 <SKILL_DIR>/scripts/uva.py search "rain ambience" --type audio --n 5 --pretty
-
-# Preview thumbnail before full download, or download multiple IDs in parallel
-python3 <SKILL_DIR>/scripts/uva.py preview wikimedia:123456 --out work/thumb.jpg
-python3 <SKILL_DIR>/scripts/uva.py get nasa:NHQ_001 --out-dir broll/
-python3 <SKILL_DIR>/scripts/uva.py batch-get nasa:NHQ_001 wikimedia:42 artic:889 --out-dir broll/ --json
-```
-
-See [references/sources-and-licensing.md](references/sources-and-licensing.md) for all 10 sources and attribution rules.
-
-## 3. Analyze & Assemble Cutaways
-
-Read [references/workflow-guide.md](references/workflow-guide.md) and [references/manifest-schema.md](references/manifest-schema.md) for full details.
-
-```bash
-python3 <SKILL_DIR>/scripts/uva.py analyze input.mp4 --pacing medium --contact-sheet work/storyboard.jpg --emit-manifest work/edit.json --json
-python3 <SKILL_DIR>/scripts/uva.py assemble work/edit.json --out output/final.mp4 --dry-run
-python3 <SKILL_DIR>/scripts/uva.py assemble work/edit.json --out output/draft.mp4 --draft --hwaccel auto
-python3 <SKILL_DIR>/scripts/uva.py assemble work/edit.json --out output/final.mp4 --normalize-audio --qc-dir work/qc/
-python3 <SKILL_DIR>/scripts/uva.py credits broll/ --format youtube
-```
-
-## 4. Pro NLE Timeline Export, Motion Suite & Local Studio
-
-```bash
-# Export editable timelines (Final Cut / Resolve / Premiere / After Effects)
-python3 <SKILL_DIR>/scripts/uva.py export work/edit.json --format all --out nle_export/
-
-# Parallel editing proxies, textures, moodboard, loudness normalization & beat detection
-python3 <SKILL_DIR>/scripts/uva.py proxy broll/ --out-dir proxies/ --codec prores --workers 4
-python3 <SKILL_DIR>/scripts/uva.py frames input.mp4 --out-dir refs/ --every 2.0 --max-frames 16
-python3 <SKILL_DIR>/scripts/uva.py moodboard broll/ --out work/moodboard.jpg --cols 4
-python3 <SKILL_DIR>/scripts/uva.py loudnorm output/final.mp4 --out output/final_yt.mp4 --target -14
-python3 <SKILL_DIR>/scripts/uva.py beats audio/music.mp3 --json
-
-# Launch local dark-cinema Web Studio UI
-python3 <SKILL_DIR>/scripts/uva.py studio --port 8787
-```
+- [references/sources-and-licensing.md](references/sources-and-licensing.md) — All 15 sources, licenses, and optional API keys
+- [references/workflow-guide.md](references/workflow-guide.md) — Autonomous B-roll sourcing & shot-list pack workflows
+- [references/agent-integrations.md](references/agent-integrations.md) — 10-agent install & 14-tool MCP setup
+- [references/cursor-rule.mdc](references/cursor-rule.mdc) — Drop-in Cursor/Windsurf auto-activation rule

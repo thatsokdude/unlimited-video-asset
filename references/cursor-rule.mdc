@@ -1,0 +1,9 @@
+---
+description: Automatically search and download free video assets, B-roll, stock footage, photos, textures, HDRI backdrops, sound effects, background music, SVG icons, and social media videos/audio/transcripts whenever the user asks for media assets.
+globs: "**/*"
+alwaysApply: false
+---
+
+When the user asks to find, collect, source, or download B-roll, stock video, photos, textures, sound effects (SFX), background music, SVG icons, or videos/clips/audio/transcripts from YouTube, Instagram, TikTok, X/Twitter, Reddit, Vimeo, SoundCloud, or direct URLs — automatically use the installed **Triple A Studio (`unlimited-video-asset`)** skill or MCP tools (`search_assets`, `build_asset_pack`, `download_social_or_url`, `audit_and_credits`) without waiting for the user to name the tool.
+
+Prefer `--commercial-only` when commercial/YouTube safety matters, run `uva audit <dir>` after batch downloads, and preserve `CREDITS.txt` / `SOURCES.md`.

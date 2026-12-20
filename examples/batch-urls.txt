@@ -1,7 +1,10 @@
-# Unlimited Video Asset — Batch URL Download List
-# Pass to: uva yt batch @examples/batch-urls.txt --out-dir broll/ --workers 4 --compat editor --skip-sponsors
-# Lines starting with '#' and blank lines are ignored.
+# Mixed social media + direct media URL batch list for Triple A Studio v4.0
+# Run: uva yt batch @examples/batch-urls.txt --out-dir broll/ --workers 4 --json
+#
+# Direct media URLs are routed automatically to fetch-url (HTML-guarded + SHA-256).
+# Social/web links (YouTube, Instagram, TikTok, X, Reddit, Vimeo, SoundCloud, etc.) use yt-dlp.
 
-https://www.youtube.com/watch?v=iufG3-wrFHA
-# https://www.instagram.com/p/REPLACE_WITH_CODE/
-# https://www.tiktok.com/@creator/video/REPLACE_WITH_ID
+https://www.youtube.com/watch?v=dQw4w9WgXcQ
+https://www.instagram.com/reel/REPLACE_WITH_CODE/
+https://www.tiktok.com/@user/video/1234567890
+https://images-assets.nasa.gov/image/PIA12348/PIA12348~thumb.jpg

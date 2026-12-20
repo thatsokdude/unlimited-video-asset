@@ -28,9 +28,19 @@ def test_detect_platform_and_direct_media_url() -> None:
     assert ytdlp_fetch.detect_platform("https://vimeo.com/123456") == "vimeo"
     assert ytdlp_fetch.detect_platform("https://clips.twitch.tv/FunClip") == "twitch"
     assert ytdlp_fetch.detect_platform("https://soundcloud.com/artist/track") == "soundcloud"
+    assert ytdlp_fetch.detect_platform("https://www.dailymotion.com/video/x8abc") == "dailymotion"
+    assert ytdlp_fetch.detect_platform("https://www.pinterest.com/pin/123/") == "pinterest"
+    assert ytdlp_fetch.detect_platform("https://www.bilibili.com/video/BV1xx/") == "bilibili"
+    assert ytdlp_fetch.detect_platform("https://www.linkedin.com/posts/abc") == "linkedin"
+    assert ytdlp_fetch.detect_platform("https://www.threads.net/@u/post/abc") == "threads"
+    assert ytdlp_fetch.detect_platform("https://bsky.app/profile/u/post/123") == "bluesky"
+    assert ytdlp_fetch.detect_platform("https://rumble.com/v123-test.html") == "rumble"
+    assert ytdlp_fetch.detect_platform("https://odysee.com/@ch/vid") == "odysee"
 
     assert ytdlp_fetch.is_direct_media_url("https://cdn.example.com/assets/video.mp4") is True
     assert ytdlp_fetch.is_direct_media_url("https://cdn.example.com/photo.JPG?size=lg") is True
+    assert ytdlp_fetch.is_direct_media_url("https://cdn.example.com/icon.svg") is True
+    assert ytdlp_fetch.is_direct_media_url("https://cdn.example.com/track.flac") is True
     assert ytdlp_fetch.is_direct_media_url("https://www.youtube.com/watch?v=abc") is False
     assert ytdlp_fetch.is_direct_media_url("ytdlp:abc") is False
 
@@ -110,21 +120,26 @@ def test_formats_summary_and_batch_resilience(tmp_path: Path, capsys) -> None:
     fmts = ytdlp_fetch.summarize_formats(fake_raw)
     assert len(fmts) == 2 and fmts[0]["filesize_mb"] == 10.0
 
-    # Batch reads @urls.txt and continues past individual errors
+    # Batch reads @urls.txt, routes direct URLs to fetch_direct_url, and continues past individual errors
     url_file = tmp_path / "urls.txt"
-    url_file.write_text("# comment\nhttps://youtu.be/good\nhttps://youtu.be/bad\n")
+    url_file.write_text("# comment\nhttps://youtu.be/good\nhttps://cdn.example.com/direct.mp4\nhttps://youtu.be/bad\n")
 
     def fake_exec(url, *_a, **_kw):
         if "bad" in url:
             raise RuntimeError("private video")
         return {"path": str(tmp_path / "good.mp4"), "url": url}
 
-    with mock.patch.object(ytdlp_fetch, "_execute_get", side_effect=fake_exec):
+    def fake_direct(url, *_a, **_kw):
+        return {"path": str(tmp_path / "direct.mp4"), "url": url}
+
+    import assets as assets_mod
+    with mock.patch.object(ytdlp_fetch, "_execute_get", side_effect=fake_exec), mock.patch.object(assets_mod, "fetch_direct_url", side_effect=fake_direct) as m_direct:
         rc = ytdlp_fetch.main(["batch", f"@{url_file}", "--out-dir", str(tmp_path), "--json"])
     assert rc == 0
+    m_direct.assert_called_once()
     rep = json.loads(capsys.readouterr().out)
-    assert rep["total"] == 2
-    assert len(rep["succeeded"]) == 1
+    assert rep["total"] == 3
+    assert len(rep["succeeded"]) == 2
     assert len(rep["failed"]) == 1
 
 

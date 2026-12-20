@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Shared helpers for Unlimited Video Asset scripts (stdlib only)."""
+"""Shared helpers for Triple A Studio — Unlimited Free Video Assets (stdlib only)."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -15,11 +16,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-USER_AGENT = "unlimited-video-asset/3.0"
+USER_AGENT = "triple-a-studio/4.0"
 RETRYABLE_STATUS_CODES = {429, 500, 502, 503, 504}
 DEFAULT_MAX_RETRIES = 3
 _SOURCES_LOCK = threading.Lock()
-_HW_ENCODER_CACHE: tuple[str, list[str]] | None = None
 
 
 def cache_dir() -> Path:
@@ -339,12 +339,14 @@ def record_source(out_dir: Path, entry: dict[str, Any]) -> None:
             "file": entry.get("file", ""),
             "id": entry.get("id", ""),
             "source": entry.get("source", "unknown"),
+            "kind": entry.get("kind"),
             "title": entry.get("title", ""),
             "author": entry.get("author") or "Unknown",
             "page": entry.get("page", ""),
             "license": entry.get("license") or "Unspecified — verify usage rights",
             "needs_license_review": bool(entry.get("needs_license_review", False)),
             "clip_range": entry.get("clip_range"),
+            "sha256": entry.get("sha256"),
             "downloaded_at": entry.get("downloaded_at") or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         }
 
@@ -363,7 +365,7 @@ def record_source(out_dir: Path, entry: dict[str, Any]) -> None:
         lines = [
             "# Asset Sources & Attribution",
             "",
-            "Automatically tracked by Unlimited Video Asset. Review licenses before publishing.",
+            "Automatically tracked by Triple A Studio (Unlimited Free Video Assets). Review licenses before publishing.",
             "",
         ]
         for item in existing:
@@ -492,68 +494,172 @@ def probe_media_summary(path: Path) -> dict[str, Any]:
     return summary
 
 
-def seconds_to_smpte(seconds: float, fps: float = 30.0) -> str:
-    """Format seconds as non-drop-frame SMPTE timecode HH:MM:SS:FF."""
-    rate = max(1, int(round(fps or 30.0)))
-    total_frames = max(0, int(round(max(0.0, seconds) * rate)))
-    ff = total_frames % rate
-    total_secs = total_frames // rate
-    ss = total_secs % 60
-    total_mins = total_secs // 60
-    mm = total_mins % 60
-    hh = total_mins // 60
-    return f"{hh:02d}:{mm:02d}:{ss:02d}:{ff:02d}"
+def file_sha256(path: Path) -> str:
+    """Compute SHA-256 hex digest of a file using 64KB streaming chunks."""
+    hasher = hashlib.sha256()
+    with Path(path).open("rb") as fh:
+        while True:
+            chunk = fh.read(65536)
+            if not chunk:
+                break
+            hasher.update(chunk)
+    return hasher.hexdigest()
 
 
-def detect_hw_h264_encoder() -> tuple[str, list[str]]:
-    """Probe and test-encode a working hardware H.264 encoder, falling back cleanly to libx264."""
-    global _HW_ENCODER_CACHE
-    if _HW_ENCODER_CACHE is not None:
-        return _HW_ENCODER_CACHE
+def is_commercial_safe_license(license_text: str | None, needs_review: bool = False) -> bool:
+    """Return True when a license clearly allows commercial use."""
+    if needs_review or not license_text:
+        return False
+    low = license_text.lower()
+    disqualifiers = (
+        "noncommercial",
+        "non-commercial",
+        "by-nc",
+        "nc-sa",
+        "nc-nd",
+        "standard youtube",
+        "verify license",
+        "verify usage",
+        "unspecified",
+    )
+    if any(tok in low for tok in disqualifiers):
+        return False
+    allow_tokens = (
+        "cc0",
+        "public domain",
+        "cc by",
+        "cc-by",
+        "attribution",
+        "mit",
+        "apache",
+        "pexels",
+        "pixabay",
+        "unsplash",
+        "unlicense",
+        "nasa",
+        "isc",
+        "bsd",
+        "open source icon",
+    )
+    return any(tok in low for tok in allow_tokens)
 
-    ffmpeg_bin = shutil.which("ffmpeg")
-    if not ffmpeg_bin:
-        _HW_ENCODER_CACHE = ("libx264", [])
-        return _HW_ENCODER_CACHE
 
-    try:
-        listing = subprocess.check_output(
-            [ffmpeg_bin, "-hide_banner", "-encoders"],
-            stderr=subprocess.STDOUT,
-            text=True,
-            timeout=10,
-        )
-    except Exception:
-        _HW_ENCODER_CACHE = ("libx264", [])
-        return _HW_ENCODER_CACHE
+def _is_public_domain_or_cc0(license_text: str | None) -> bool:
+    if not license_text:
+        return False
+    low = license_text.lower()
+    return any(tok in low for tok in ("cc0", "public domain", "unlicense", "pexels", "pixabay", "unsplash", "no attribution"))
 
-    candidates = [
-        ("h264_videotoolbox", ["-b:v", "6M"]),
-        ("h264_nvenc", ["-preset", "p4", "-cq", "20"]),
-        ("h264_qsv", ["-global_quality", "20"]),
-        ("h264_vaapi", ["-qp", "20"]),
-    ]
-    for enc, extra in candidates:
-        if f" {enc} " not in listing:
-            continue
-        # Run a tiny real 0.1s null encode so missing GPUs/drivers never break assembly
+
+def audit_sources(root_dir: Path) -> dict[str, Any]:
+    """Audit downloaded asset integrity and license classifications across SOURCES.json."""
+    root = Path(root_dir).expanduser().resolve()
+    source_files: list[tuple[Path, Path]] = []
+    top_json = root / "SOURCES.json"
+    if top_json.is_file():
+        source_files.append((root, top_json))
+    elif root.is_dir():
+        for child in sorted(root.iterdir()):
+            if child.is_dir():
+                sub_json = child / "SOURCES.json"
+                if sub_json.is_file():
+                    source_files.append((child, sub_json))
+
+    public_domain_cc0: list[dict[str, Any]] = []
+    attribution_required: list[dict[str, Any]] = []
+    needs_review: list[dict[str, Any]] = []
+    missing_or_empty: list[dict[str, Any]] = []
+    items: list[dict[str, Any]] = []
+
+    for base_dir, json_path in source_files:
         try:
-            proc = subprocess.run(
-                [
-                    ffmpeg_bin, "-nostdin", "-v", "error",
-                    "-f", "lavfi", "-i", "color=black:size=128x128:rate=15",
-                    "-t", "0.1", "-c:v", enc, "-pix_fmt", "yuv420p",
-                    "-f", "null", "-",
-                ],
-                capture_output=True,
-                timeout=8,
-                check=False,
-            )
-            if proc.returncode == 0:
-                _HW_ENCODER_CACHE = (enc, extra)
-                return _HW_ENCODER_CACHE
-        except Exception:
+            loaded = json.loads(json_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
             continue
+        if not isinstance(loaded, list):
+            continue
+        for entry in loaded:
+            if not isinstance(entry, dict):
+                continue
+            rel_file = str(entry.get("file") or "")
+            asset_path = (base_dir / rel_file) if rel_file else None
+            exists = bool(asset_path and asset_path.is_file())
+            size_bytes = asset_path.stat().st_size if exists and asset_path else 0
+            valid_file = exists and size_bytes > 0
 
-    _HW_ENCODER_CACHE = ("libx264", [])
-    return _HW_ENCODER_CACHE
+            lic = str(entry.get("license") or "")
+            flagged = bool(entry.get("needs_license_review", False))
+            commercial_safe = is_commercial_safe_license(lic, needs_review=flagged)
+
+            if not valid_file:
+                bucket = "missing_or_empty"
+            elif not commercial_safe:
+                bucket = "needs_review"
+            elif _is_public_domain_or_cc0(lic):
+                bucket = "public_domain_cc0"
+            else:
+                bucket = "attribution_required"
+
+            enriched = dict(entry)
+            enriched["bucket"] = bucket
+            enriched["exists"] = exists
+            enriched["size_bytes"] = size_bytes
+            enriched["commercial_safe"] = commercial_safe
+            enriched["resolved_path"] = str(asset_path) if asset_path else ""
+            items.append(enriched)
+
+            if bucket == "missing_or_empty":
+                missing_or_empty.append(enriched)
+            elif bucket == "needs_review":
+                needs_review.append(enriched)
+            elif bucket == "public_domain_cc0":
+                public_domain_cc0.append(enriched)
+            else:
+                attribution_required.append(enriched)
+
+    credits_youtube = ""
+    credits_markdown = ""
+    if top_json.is_file():
+        try:
+            credits_youtube = format_credits(root, fmt="youtube")
+            credits_markdown = format_credits(root, fmt="markdown")
+        except Exception:
+            pass
+    elif items:
+        open_items = [i for i in items if not i.get("needs_license_review")]
+        review_items = [i for i in items if i.get("needs_license_review")]
+        yt_lines = ["Footage & Asset Credits:"]
+        md_lines = ["## Footage & Asset Credits", ""]
+        for item in open_items:
+            title = f"\"{item['title']}\" by " if item.get("title") else "Clip by "
+            page = f" - {item['page']}" if item.get("page") else ""
+            yt_lines.append(f"- {title}{item.get('author') or 'Unknown'} via {item.get('source', 'unknown')} ({item.get('license', '')}){page}")
+            md_lines.append(f"- {title}{item.get('author') or 'Unknown'} via {item.get('source', 'unknown')} ({item.get('license', '')})")
+        if review_items:
+            yt_lines.extend(["", "Items requiring license review before publishing:"])
+            md_lines.extend(["", "### Review License Before Publishing", ""])
+            for item in review_items:
+                title = f"\"{item['title']}\" by " if item.get("title") else "Clip by "
+                page = f" - {item['page']}" if item.get("page") else ""
+                yt_lines.append(f"- [REVIEW LICENSE] {title}{item.get('author') or 'Unknown'} via {item.get('source', 'unknown')} ({item.get('license', '')}){page}")
+                md_lines.append(f"- **[REVIEW LICENSE]** {title}{item.get('author') or 'Unknown'} via {item.get('source', 'unknown')} ({item.get('license', '')})")
+        credits_youtube = "\n".join(yt_lines)
+        credits_markdown = "\n".join(md_lines)
+
+    return {
+        "root_dir": str(root),
+        "total": len(items),
+        "ok": len(missing_or_empty) == 0,
+        "commercial_safe_count": len(public_domain_cc0) + len(attribution_required),
+        "public_domain_cc0_count": len(public_domain_cc0),
+        "attribution_required_count": len(attribution_required),
+        "needs_review_count": len(needs_review),
+        "missing_count": len(missing_or_empty),
+        "public_domain_cc0": public_domain_cc0,
+        "attribution_required": attribution_required,
+        "needs_review": needs_review,
+        "missing_or_empty": missing_or_empty,
+        "items": items,
+        "credits_youtube": credits_youtube,
+        "credits_markdown": credits_markdown,
+    }

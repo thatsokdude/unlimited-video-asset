@@ -1,20 +1,19 @@
 #!/usr/bin/env python3
-"""Integration tests for scripts/studio.py local Web Studio UI server."""
+"""Integration tests for scripts/studio.py (Triple A Studio v4.0 Web UI server)."""
 from __future__ import annotations
 
 import json
-import subprocess
 import sys
 import threading
 import urllib.error
 import urllib.request
 from pathlib import Path
-
-import pytest
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 
+import assets  # noqa: E402
 import studio  # noqa: E402
 
 
@@ -30,18 +29,6 @@ def _req(base: str, path: str, body: dict | None = None) -> tuple[int, str]:
 
 
 def test_studio_server_endpoints_and_path_confinement(tmp_path: Path) -> None:
-    src = tmp_path / "src.mp4"
-    clip = tmp_path / "clip.mp4"
-    subprocess.run([
-        "ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=blue:size=160x120:rate=15",
-        "-t", "1.5", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(src),
-    ], check=True)
-    subprocess.run([
-        "ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=red:size=160x120:rate=15",
-        "-t", "0.8", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(clip),
-    ], check=True)
-    (tmp_path / "edit.json").write_text(json.dumps({"video": "src.mp4", "cutaways": [{"file": "clip.mp4", "at": 0.2, "duration": 0.6}]}))
-
     server = studio.create_server(tmp_path, host="127.0.0.1", port=0)
     port = server.server_address[1]
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -49,13 +36,13 @@ def test_studio_server_endpoints_and_path_confinement(tmp_path: Path) -> None:
     base = f"http://127.0.0.1:{port}"
     try:
         st, html = _req(base, "/")
-        assert st == 200 and "Unlimited Video Asset Studio" in html
+        assert st == 200 and "Triple A Studio" in html
 
         st, doc_raw = _req(base, "/api/doctor")
-        assert st == 200 and json.loads(doc_raw)["version"] == "3.0.0"
+        assert st == 200 and json.loads(doc_raw)["version"] == "4.0.0"
 
         st, src_raw = _req(base, "/api/sources")
-        assert st == 200 and len(json.loads(src_raw)) == 10
+        assert st == 200 and len(json.loads(src_raw)) == 15
 
         st, mcp_raw = _req(base, "/api/mcp-config")
         assert st == 200 and "unlimited-video-asset" in json.loads(mcp_raw)["mcpServers"]
@@ -63,12 +50,30 @@ def test_studio_server_endpoints_and_path_confinement(tmp_path: Path) -> None:
         st, lib_raw = _req(base, "/api/library")
         assert st == 200 and json.loads(lib_raw)["files"] == []
 
-        st, nle_raw = _req(base, "/api/export-nle", {"manifest": "edit.json", "format": "edl", "out": "out.edl"})
-        assert st == 200 and json.loads(nle_raw)["cutaway_count"] == 1
-        assert (tmp_path / "out.edl").is_file()
+        st, aud_raw = _req(base, "/api/audit")
+        aud = json.loads(aud_raw)
+        assert st == 200 and aud["ok"] is True and aud["total"] == 0
+
+        def fake_search(query: str, *, kind: str = "video", **_kwargs):
+            return {
+                "hits": [{"id": "iconify:mdi-camera", "source": "Iconify", "kind": kind, "title": "mdi:camera", "url": "https://x/cam.svg", "author": "M", "page": "p", "license": "MIT", "needs_license_review": False}],
+                "sources": ["iconify"],
+                "warnings": [],
+                "errors": [],
+            }
+
+        def fake_dl(url: str, dest: Path, **_kwargs):
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(b"<svg></svg>")
+            return dest
+
+        with mock.patch.object(assets, "search_assets", side_effect=fake_search), mock.patch.object(assets, "http_download", side_effect=fake_dl):
+            st, pack_raw = _req(base, "/api/pack", {"shots": "camera:icon", "out_dir": "packs/test", "per_shot": 1})
+        assert st == 200 and json.loads(pack_raw)["downloaded_total"] == 1
+        assert (tmp_path / "packs" / "test" / "PACK.json").is_file()
 
         # Path traversal must be rejected with HTTP 400
-        st_bad, _ = _req(base, "/api/export-nle", {"manifest": "../../etc/passwd", "format": "edl", "out": "x.edl"})
+        st_bad, _ = _req(base, "/api/pack", {"shots": "camera:icon", "out_dir": "../../etc"})
         assert st_bad == 400
     finally:
         server.shutdown()

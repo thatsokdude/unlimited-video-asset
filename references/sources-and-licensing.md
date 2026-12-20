@@ -1,44 +1,42 @@
-# Asset Sources & Licensing Guide (v2.1)
+# Asset Sources & Licensing Reference (Triple A Studio v4.0)
 
-Unlimited Video Asset combines **5 zero-key open-access archives**, **5 optional free API libraries**, **direct URL fetching**, and **social/web video downloading via `yt-dlp`** — with automatic HTTP retries, 24-hour lookup caching, and deduplicated provenance tracking (`SOURCES.md` + `SOURCES.json`).
+Triple A Studio unifies **15 free internet asset sources** (10 zero-key + 5 optional keyed) plus **1,000+ social/web sites via `yt-dlp`**, automatically recording provenance, SHA-256 digests, and license classifications in `SOURCES.json` and `SOURCES.md`.
 
----
+## 10 Zero-Key Sources (Work Immediately — No Signup)
 
-## 1. Zero-Key Sources (Work Out of the Box)
-
-| Source ID | Media Types | License | Best For |
+| Source ID | Types | License Basis | Notes |
 |---|---|---|---|
-| `wikimedia` | Video, Photo, Audio | Public Domain / Creative Commons (pre-cap orientation filter) | Real places, historical landmarks, science, editorial visuals |
-| `nasa` | Video, Photo, Audio | Public Domain (NASA Media Usage Guidelines; credit NASA) | Space, rockets, Earth from orbit, aviation, engineering |
-| `archive` | Video, Photo, Audio | Public Domain / CC0 / Creative Commons | Vintage film, archival photos, retro tech, educational clips |
-| `artic` | Photo | CC0 Public Domain (Art Institute of Chicago via IIIF) | High-res museum paintings, textures, historical art |
-| `cleveland` | Photo | CC0 Public Domain (Cleveland Museum of Art) | High-res classical/historical artworks & illustrations |
+| `wikimedia` | `video`, `photo`, `audio`, `music` | CC / Public Domain (verified per file) | Massive multilingual commons archive |
+| `nasa` | `video`, `photo`, `audio` | Public Domain (US Government) | Space, Earth, aeronautics, missions |
+| `archive` | `video`, `photo`, `audio`, `music` | CC / Public Domain filtered query | Historical footage, audio, music, imagery |
+| `peertube` | `video` | CC0 / CC BY / CC BY-SA | Federated open-video MP4s via SepiaSearch |
+| `artic` | `photo` | CC0 Public Domain | Art Institute of Chicago Open Access (IIIF) |
+| `cleveland` | `photo` | CC0 Public Domain | Cleveland Museum of Art Open Access |
+| `inaturalist` | `photo`, `audio` | CC0 / CC-BY | Nature photography & wildlife field recordings |
+| `polyhaven` | `photo` | CC0 1.0 Public Domain | 2K/4K HDRI backdrops & PBR diffuse textures |
+| `ccmixter` | `music`, `audio` | CC BY (`lic=by`) | Royalty-free Creative Commons music & stems |
+| `iconify` | `icon` | Open-source (MIT / Apache / CC / ISC) | 200,000+ scalable SVG icons |
 
-## 2. Optional Free API Libraries
+## 5 Optional Keyed Sources (Auto-Enabled When Env Var Is Set)
 
-| Source ID | Environment Variable | Media Types | License Summary |
+| Source ID | Env Variable | Types | License |
 |---|---|---|---|
-| `pexels` | `PEXELS_API_KEY` | Video, Photo | Free commercial use; credit Pexels & creator where practical |
-| `pixabay` | `PIXABAY_API_KEY` | Video, Photo | Pixabay Content License; free commercial use, no attribution required (24h cache TTL) |
-| `unsplash` | `UNSPLASH_ACCESS_KEY` | Photo | Unsplash License; free commercial use; script pings `download_location` per API terms |
-| `freesound` | `FREESOUND_API_KEY` | Audio (SFX/foley) | Per-sound Creative Commons license (CC0 / CC BY) via high-quality MP3 preview |
-| `giphy` | `GIPHY_API_KEY` | Video (MP4 loops) | Flagged `[REVIEW LICENSE]` — verify Giphy commercial terms before publishing |
+| `pexels` | `PEXELS_API_KEY` | `video`, `photo` | Pexels License (free commercial) |
+| `pixabay` | `PIXABAY_API_KEY` | `video`, `photo` | Pixabay Content License (free commercial) |
+| `unsplash` | `UNSPLASH_ACCESS_KEY` | `photo` | Unsplash License (free commercial) |
+| `freesound` | `FREESOUND_API_KEY` | `audio`, `music` | Per-item CC (checked automatically) |
+| `giphy` | `GIPHY_API_KEY` | `video` | GIPHY Terms (flagged for review) |
 
-## 3. Social Media & Web Downloading (`yt-dlp`)
+## Social & Web Platforms (`yt-dlp`)
 
-Optimized for:
-- **YouTube** (including Shorts, playlists, `--chapter`, `--split-chapters`, `--skip-sponsors` via SponsorBlock, `formats` stream inspector, `transcript --find`, `--sort date`, `--duration`)
-- **Instagram** (Reels and automatic multi-slide carousel download; pass `--single` for one item)
-- **TikTok** (prefers watermark-free H.264 MP4 streams)
-- **X/Twitter, Reddit, Vimeo, Twitch, Facebook, SoundCloud & 1,000+ yt-dlp sites**
-- **Direct Media URLs**: `uva download` and `uva fetch-url` download direct `.mp4`/`.jpg`/`.png`/`.mp3` files safely and reject HTML webpages.
+Explicit platform detection & optimized H.264/AAC MP4 defaults for:
+`youtube`, `youtube_shorts`, `youtube_playlist`, `instagram` (Reels & carousels), `tiktok`, `twitter` (X), `reddit`, `vimeo`, `twitch`, `facebook`, `soundcloud`, `dailymotion`, `pinterest`, `bilibili`, `linkedin`, `threads`, `bluesky`, `rumble`, `odysee`, plus **1,000+ additional `yt-dlp` extractors**.
 
-Use `--compat editor` (default) for H.264 + AAC MP4 compatibility across Premiere, CapCut, DaVinci Resolve, Final Cut, QuickTime, mobile devices, and FFmpeg. Pass `--compat best` for maximum resolution (including 4K VP9/AV1).
+## License Audit Buckets (`uva audit`)
 
-### Exporting Attribution Credits
+- **`public_domain_cc0`** — CC0, Public Domain, Unlicense, Pexels, Pixabay, Unsplash (commercial-safe, no attribution strictly required).
+- **`attribution_required`** — CC BY / CC BY-SA / MIT / Apache / NASA / open-source icons (commercial-safe with credit; ready-to-paste `CREDITS.txt` generated automatically).
+- **`needs_review`** — Non-commercial (`BY-NC`), Standard YouTube License, direct URLs without explicit open license, or unspecified licenses.
+- **`missing_or_empty`** — Files listed in `SOURCES.json` that are missing or 0 bytes.
 
-```bash
-python3 <SKILL_DIR>/scripts/uva.py credits broll/ --format youtube
-python3 <SKILL_DIR>/scripts/uva.py credits broll/ --format markdown
-python3 <SKILL_DIR>/scripts/uva.py credits broll/ --format json
-```
+Always pass `--commercial-only` when building packs or searching for monetized/client projects.

@@ -1,12 +1,12 @@
 {
   "name": "unlimited-video-asset",
-  "version": "3.0.0",
-  "description": "Open-source AI agent skill, CLI, and MCP server for unlimited B-roll, zero-key public-domain archives, free stock libraries, yt-dlp clip fetching, video analysis, and pro cutaway assembly.",
+  "version": "4.0.0",
+  "description": "Triple A Studio — Autonomous AI agent skill, CLI, Web Studio UI, and 14-tool MCP server for unlimited free B-roll, photos, textures, SFX, music, SVG icons, and YouTube/IG/TikTok/social downloads.",
   "author": {
     "name": "thatsokdude",
     "url": "https://github.com/thatsokdude"
   },
   "repository": "https://github.com/thatsokdude/unlimited-video-asset",
   "license": "MIT",
-  "keywords": ["b-roll", "video-editing", "yt-dlp", "ffmpeg", "stock-footage", "mcp"]
+  "keywords": ["b-roll", "video-assets", "stock-footage", "sound-effects", "yt-dlp", "youtube", "instagram", "tiktok", "mcp"]
 }

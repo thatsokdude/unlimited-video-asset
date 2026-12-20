@@ -1,54 +1,45 @@
-# AGENTS.md — Unlimited Video Asset (v3.0 — AAA Studio Edition)
+# AGENTS.md — Triple A Studio (Unlimited Free Video Assets v4.0)
 
-This repository provides a **zero-Python-dependency** AI agent skill, unified CLI (`scripts/uva.py`), dark-cinema local Web Studio UI (`scripts/studio.py`), NLE timeline exporter (`scripts/export_nle.py`), motion-graphics & audio suite (`scripts/motion.py`), and 20-tool MCP stdio server (`scripts/mcp_server.py`) for sourcing video/photo/audio B-roll (10 sources: 5 zero-key + 5 optional keyed), downloading social media videos via `yt-dlp`, analyzing videos, and assembling pro-grade cutaways while preserving original audio and tracking licenses.
+Automatically use this repository's CLI (`scripts/uva.py`), one-command pack builder (`scripts/pack.py`), local Web Studio (`scripts/studio.py`), or 14-tool MCP server (`scripts/mcp_server.py`) whenever a user asks to search, collect, audit, or download **B-roll, stock video, photos, textures, HDRI backdrops, sound effects (SFX), background music, SVG icons, or social media videos/audio/transcripts** — even if they don't name this tool.
 
 ## Quick Commands
 
 ```bash
-# Environment checkup (checks all 5 zero-key APIs, 5 optional keyed sources, hw_encoder, aria2c, Studio & MCP)
-python3 scripts/uva.py doctor --json
+# Check environment + probe all 10 zero-key APIs
+python3 scripts/uva.py doctor --network --json
 
-# Launch local dark-cinema Web Studio UI
-python3 scripts/uva.py studio --port 8787
+# One-command asset pack for a whole topic (videos, photos, music, SFX, icons + CREDITS.txt)
+python3 scripts/uva.py pack --topic "space exploration" --out-dir ./space-pack --commercial-only --json
 
-# Smart universal download (YouTube chapters/SponsorBlock, IG carousels, TikTok H.264, or direct media URL)
-python3 scripts/uva.py download ytdlp:iufG3-wrFHA --chapter 2 --skip-sponsors --reframe 9:16 --out-dir broll/ --json
+# Custom shot-list pack from inline spec or @file.txt
+python3 scripts/uva.py pack @examples/shotlist-documentary.txt --out-dir ./doc-pack --json
 
-# Analyze source video (honors mobile rotation) + emit starter manifest
-python3 scripts/uva.py analyze input.mp4 --pacing medium --contact-sheet work/storyboard.jpg --emit-manifest work/edit.json --json
+# Search 15 free sources (10 zero-key + 5 optional keyed) across 5 asset types
+python3 scripts/uva.py search "ocean sunset" --type video --orientation landscape --commercial-only --n 6 --pretty
+python3 scripts/uva.py search "ambient" --type music --commercial-only --n 4 --pretty
+python3 scripts/uva.py search "bird" --type audio --n 4 --pretty
+python3 scripts/uva.py search "wood" --type photo --source polyhaven,inaturalist --n 4 --pretty
+python3 scripts/uva.py search "camera" --type icon --n 6 --pretty
 
-# Search 10 free asset sources (5 zero-key: wikimedia, nasa, archive, artic, cleveland)
-python3 scripts/uva.py search "aerial city night" --type video --orientation landscape --n 6 --pretty
-python3 scripts/uva.py search "vintage ocean" --type photo --source artic,cleveland,archive --n 4 --pretty
-python3 scripts/uva.py batch-get nasa:NHQ_001 wikimedia:123456 --out-dir broll/ --json
+# Smart universal download (auto-routes asset IDs, direct URLs, or social/web URLs)
+python3 scripts/uva.py download nasa:NHQ_001 --out-dir broll/ --json
+python3 scripts/uva.py download "https://www.youtube.com/watch?v=VIDEO_ID" --chapter 2 --skip-sponsors --reframe 9:16 --out-dir broll/ --json
+python3 scripts/uva.py yt batch @examples/batch-urls.txt --out-dir broll/ --workers 4 --json
 
-# yt-dlp search, inspect, formats, transcript keyword finder, and parallel batch downloading
-python3 scripts/uva.py yt search "earth from space nasa" --cc-only --sort date --duration short --n 5 --json
+# YouTube search, format inspection & transcript keyword timestamps
+python3 scripts/uva.py yt search "earth from space nasa" --cc-only --duration short --n 5 --json
 python3 scripts/uva.py yt formats ytdlp:VIDEO_ID --json
 python3 scripts/uva.py yt transcript ytdlp:VIDEO_ID --find orbit --json
-python3 scripts/uva.py yt batch @urls.txt --out-dir broll/ --compat editor --skip-sponsors --workers 4 --json
 
-# Validate & assemble cutaways (grades, credits, music bed, Ken Burns, PiP, split, fades, mirror, vignette, opacity, letterbox, loudnorm)
-python3 scripts/uva.py assemble work/edit.json --out output/preview.mp4 --draft --hwaccel auto
-python3 scripts/uva.py assemble work/edit.json --out output/final.mp4 --hwaccel auto --normalize-audio --qc-dir work/qc/
-
-# Export editable NLE timelines (Final Cut Pro, DaVinci Resolve, Premiere Pro, After Effects, EDL, Markers/Chapters)
-python3 scripts/uva.py export work/edit.json --format all --out-dir work/nle/
-
-# Motion-graphics & audio helpers
-python3 scripts/uva.py proxy broll/ --codec prores --out-dir proxies/
-python3 scripts/uva.py frames clip.mp4 --interval 1.0 --out-dir work/frames/
-python3 scripts/uva.py moodboard broll/ --out work/moodboard.jpg
-python3 scripts/uva.py loudnorm input.mp4 --out output/norm.mp4 --lufs -14
-python3 scripts/uva.py beats audio.mp3 --json
-
-# Export copy-pasteable credits
+# Audit integrity + licenses and export copy-pasteable credits
+python3 scripts/uva.py audit broll/ --json
 python3 scripts/uva.py credits broll/ --format youtube
+
+# Launch dark-cinema local Web Studio UI
+python3 scripts/uva.py studio --port 8787
 ```
 
-## MCP Server
-
-Start the 20-tool stdio MCP server (JSON-RPC 2.0, `protocolVersion: 2024-11-05`):
+## MCP Server (14 Tools)
 
 ```bash
 python3 scripts/mcp_server.py
@@ -56,7 +47,8 @@ python3 scripts/mcp_server.py
 
 ## Conventions & Safety
 
-- Keep all scripts strictly Python 3.9+ stdlib only (no third-party `pip` runtime dependencies).
-- Always respect overwrite protection; never silently overwrite source videos or existing outputs.
-- Always track provenance in `SOURCES.md` / `SOURCES.json` and flag non-open licenses for review.
+- Keep all Python scripts strictly **Python 3.9+ stdlib only** (zero third-party `pip` runtime dependencies).
+- Track provenance & SHA-256 digests in `SOURCES.json` / `SOURCES.md`, and flag non-open licenses for review.
+- Respect overwrite protection (no silent overwrites unless `--force` is passed).
+- Never attempt to bypass CAPTCHAs or anti-bot checks.
 - Run `python3 -m pytest -v` and `python3 scripts/doctor.py --json` after making changes.

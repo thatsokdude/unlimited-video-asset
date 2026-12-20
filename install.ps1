@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Unlimited Video Asset v2.0 — Windows PowerShell Installer for AI Agents
+  Triple A Studio v4.0 — Unlimited Free Video Assets PowerShell Installer
 
 .EXAMPLE
   .\install.ps1 -Agent claude

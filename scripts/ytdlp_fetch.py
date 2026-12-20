@@ -36,6 +36,7 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 from _common import (
+    file_sha256,
     format_short_timestamp,
     format_timestamp,
     parse_timestamp,
@@ -46,7 +47,7 @@ from _common import (
 
 CC_YOUTUBE_SP = "EgIwAQ%253D%253D"
 SIDECAR_EXTS = {".part", ".ytdl", ".srt", ".vtt", ".json", ".md", ".jpg", ".jpeg", ".png", ".webp", ".txt"}
-DIRECT_MEDIA_EXTS = (".mp4", ".webm", ".mov", ".m4v", ".ogv", ".mkv", ".jpg", ".jpeg", ".png", ".webp", ".gif", ".mp3", ".wav", ".ogg", ".m4a")
+DIRECT_MEDIA_EXTS = (".mp4", ".webm", ".mov", ".m4v", ".ogv", ".mkv", ".jpg", ".jpeg", ".png", ".webp", ".gif", ".svg", ".mp3", ".wav", ".flac", ".ogg", ".m4a")
 QUALITY_MAP = {
     "2160p": 2160,
     "4k": 2160,
@@ -119,6 +120,22 @@ def detect_platform(url_or_id: str) -> str:
         return "facebook"
     if "soundcloud.com" in host:
         return "soundcloud"
+    if "dailymotion.com" in host or host == "dai.ly":
+        return "dailymotion"
+    if "pinterest." in host or host == "pin.it":
+        return "pinterest"
+    if "bilibili.com" in host or host == "b23.tv":
+        return "bilibili"
+    if "linkedin.com" in host:
+        return "linkedin"
+    if "threads.net" in host or "threads.com" in host:
+        return "threads"
+    if "bsky.app" in host:
+        return "bluesky"
+    if "rumble.com" in host:
+        return "rumble"
+    if "odysee.com" in host:
+        return "odysee"
     return "generic"
 
 
@@ -815,16 +832,24 @@ def _execute_get(
 
     primary = files[-1]
     for f in files:
+        digest = None
+        try:
+            if f.is_file():
+                digest = file_sha256(f)
+        except OSError:
+            digest = None
         record_source(out_dir, {
             "file": f.name,
             "id": f"ytdlp:{meta['extractor'].lower()}:{meta['id']}",
             "source": f"yt-dlp ({meta['extractor']})",
+            "kind": "audio" if audio_only else "video",
             "title": meta["title"] or "",
             "author": meta["uploader"],
             "page": meta["url"] or url,
             "license": meta["license"],
             "needs_license_review": not meta["is_open_license"],
             "clip_range": human_range,
+            "sha256": digest,
         })
 
     return {
@@ -1003,6 +1028,11 @@ def cmd_batch(args: argparse.Namespace) -> int:
 
     def _run_one(url: str) -> tuple[bool, dict[str, Any]]:
         try:
+            if is_direct_media_url(url):
+                import assets as assets_mod
+                res = assets_mod.fetch_direct_url(url, out_dir, force=args.force)
+                res["platform"] = "direct_url"
+                return True, res
             res = _execute_get(
                 url,
                 out_dir,

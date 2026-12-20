@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""Local Web Studio UI server for Unlimited Video Asset (zero external dependencies).
+"""Triple A Studio — Local Web Studio UI server for Unlimited Free Video Assets (stdlib only).
 
 Launches a dark-cinema browser dashboard at http://127.0.0.1:8787 for searching
-all 10 free asset sources, downloading YouTube/Instagram/TikTok/direct URLs,
-inspecting formats/transcripts, managing broll/, exporting NLE timelines, and
-copying MCP agent config.
+all 15 free asset sources (video, photo, audio SFX, music, SVG icons), downloading
+social/web videos (YouTube, Instagram, TikTok, X, Reddit, Vimeo, SoundCloud &
+1,000+ yt-dlp sites), building one-click Asset Packs, auditing licenses & SHA-256
+integrity, and copying MCP AI agent config.
 
 Examples:
   studio.py
-  studio.py --port 8787 --work-dir ./my-video --no-open
+  studio.py --port 8787 --work-dir ./my-assets --no-open
 """
 from __future__ import annotations
 
@@ -29,9 +30,9 @@ if str(SCRIPT_DIR) not in sys.path:
 
 import assets as assets_mod
 import doctor as doctor_mod
-import export_nle as nle_mod
+import pack as pack_mod
 import ytdlp_fetch as ytdlp_mod
-from _common import format_credits
+from _common import audit_sources, format_credits
 
 STUDIO_HTML = REPO_ROOT / "studio" / "index.html"
 
@@ -107,6 +108,10 @@ def create_server(work_dir: Path, host: str = "127.0.0.1", port: int = 8787) -> 
                     })
                     return
 
+                if self.path == "/api/audit":
+                    self._send_json(audit_sources(broll_dir))
+                    return
+
                 if self.path == "/api/library":
                     files = []
                     sources_by_file: dict[str, dict[str, Any]] = {}
@@ -118,16 +123,18 @@ def create_server(work_dir: Path, host: str = "127.0.0.1", port: int = 8787) -> 
                         except Exception:
                             pass
                     if broll_dir.is_dir():
-                        for p in sorted(broll_dir.iterdir()):
-                            if not p.is_file() or p.name.startswith("SOURCES."):
+                        for p in sorted(broll_dir.rglob("*")):
+                            if not p.is_file() or p.name.startswith("SOURCES.") or p.name in ("PACK.json", "CREDITS.txt"):
                                 continue
-                            meta = sources_by_file.get(p.name) or {}
+                            rel = str(p.relative_to(broll_dir))
+                            meta = sources_by_file.get(rel) or sources_by_file.get(p.name) or {}
                             files.append({
-                                "name": p.name,
+                                "name": rel,
                                 "size_bytes": p.stat().st_size,
                                 "license": meta.get("license"),
                                 "source": meta.get("source"),
-                                "dimensions": meta.get("dimensions"),
+                                "kind": meta.get("kind"),
+                                "sha256": meta.get("sha256"),
                             })
                     credits_yt = ""
                     if sjson.is_file():
@@ -152,6 +159,7 @@ def create_server(work_dir: Path, host: str = "127.0.0.1", port: int = 8787) -> 
                         kind=str(data.get("type", "video")),
                         source=str(data.get("source", "auto")),
                         orientation=str(data.get("orientation", "any")),
+                        commercial_only=bool(data.get("commercial_only", False)),
                         n=int(data.get("n", 6)),
                     )
                     self._send_json(res)
@@ -159,6 +167,30 @@ def create_server(work_dir: Path, host: str = "127.0.0.1", port: int = 8787) -> 
 
                 if self.path == "/api/download-asset":
                     res = assets_mod.download_cached_asset(str(data["id"]), broll_dir, force=bool(data.get("force", False)))
+                    self._send_json(res)
+                    return
+
+                if self.path == "/api/pack":
+                    target = _safe_under(root, str(data.get("out_dir") or "broll"))
+                    per_shot = int(data.get("per_shot", 2))
+                    shots: list[dict[str, Any]] = []
+                    if data.get("topic"):
+                        shots.extend(pack_mod.expand_topic(str(data["topic"]), per_shot=per_shot))
+                    if data.get("shots"):
+                        shots.extend(pack_mod.parse_shotlist(str(data["shots"]), default_count=per_shot))
+                    if not shots:
+                        self._send_json({"error": "Provide either 'topic' or 'shots'."}, status=400)
+                        return
+                    res = pack_mod.build_pack(
+                        shots,
+                        target,
+                        source=str(data.get("source", "auto")),
+                        orientation=str(data.get("orientation", "any")),
+                        commercial_only=bool(data.get("commercial_only", False)),
+                        per_shot=per_shot,
+                        workers=int(data.get("workers", 4)),
+                        force=bool(data.get("force", False)),
+                    )
                     self._send_json(res)
                     return
 
@@ -181,6 +213,8 @@ def create_server(work_dir: Path, host: str = "127.0.0.1", port: int = 8787) -> 
                         argv.extend(["--reframe", str(data["reframe"])])
                     if data.get("skip_sponsors"):
                         argv.append("--skip-sponsors")
+                    if data.get("audio_only"):
+                        argv.append("--audio-only")
                     rc, out, err = _capture_cli(ytdlp_mod.main, argv)
                     if rc != 0:
                         self._send_json({"error": err.strip() or out.strip() or "Download failed"}, status=400)
@@ -207,13 +241,6 @@ def create_server(work_dir: Path, host: str = "127.0.0.1", port: int = 8787) -> 
                     self._send_json(json.loads(out))
                     return
 
-                if self.path == "/api/export-nle":
-                    manifest_p = _safe_under(root, str(data["manifest"]))
-                    out_p = _safe_under(root, str(data.get("out", "nle_export")))
-                    res = nle_mod.export_timeline(manifest_p, out_p, fmt=str(data.get("format", "all")))
-                    self._send_json(res)
-                    return
-
                 self._send_json({"error": f"Not found: {self.path}"}, status=404)
             except ValueError as exc:
                 self._send_json({"error": str(exc)}, status=400)
@@ -227,13 +254,13 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8787)
-    parser.add_argument("--work-dir", default=".", help="Workspace directory for broll/ and NLE exports")
+    parser.add_argument("--work-dir", default=".", help="Workspace directory for downloaded assets and packs")
     parser.add_argument("--no-open", action="store_true", help="Do not auto-open browser")
     args = parser.parse_args(argv)
 
     server = create_server(Path(args.work_dir), host=args.host, port=args.port)
     url = f"http://{args.host}:{server.server_address[1]}"
-    print(f"Unlimited Video Asset Studio running at {url} (work dir: {Path(args.work_dir).resolve()})")
+    print(f"Triple A Studio (Unlimited Free Video Assets) running at {url} (work dir: {Path(args.work_dir).resolve()})")
     if not args.no_open:
         try:
             webbrowser.open(url)
@@ -242,7 +269,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         server.serve_forever()
     except KeyboardInterrupt:
-        print("\nShutting down Studio.")
+        print("\nShutting down Triple A Studio.")
     finally:
         server.server_close()
     return 0

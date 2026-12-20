@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Unlimited Video Asset v2.0 — Universal AI Agent Skill & MCP Installer
+# Triple A Studio v4.0 — Unlimited Free Video Assets Installer
 # Supports Claude Code, Antigravity/Gemini, Cursor, Codex, Windsurf, Cline,
 # Roo Code, OpenCode, GitHub Copilot, OpenClaw, or a custom directory.
 
@@ -15,7 +15,7 @@ PRINT_MCP=0
 
 usage() {
   cat <<EOF
-Unlimited Video Asset Installer (v2.0)
+Triple A Studio — Unlimited Free Video Assets Installer (v4.0)
 
 Usage:
   ./install.sh [options]
@@ -281,5 +281,5 @@ if [[ "$RUN_DOCTOR" -eq 1 && ${#TARGETS[@]} -gt 0 ]]; then
 fi
 
 echo ""
-echo "Done! Ask your AI agent to use 'unlimited-video-asset' on your next video."
-echo "Tip: Run './install.sh --print-mcp-config' to connect it as an MCP server too."
+echo "Done! Your AI agent will now automatically fetch free B-roll, photos, SFX, music, icons & social clips whenever you ask."
+echo "Tip: Run './install.sh --print-mcp-config' to connect the 14-tool MCP server too."

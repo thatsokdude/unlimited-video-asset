@@ -1,0 +1,10 @@
+# Triple A Studio — Documentary Shot-List Example
+# Format: query | kind (video|photo|audio|music|icon) | count
+ocean aerial waves | video | 2
+deep space earth | video | 2
+vintage world map | photo | 2
+wood texture | photo | 1
+rain thunder | audio | 2
+ambient cinematic | music | 1
+compass | icon | 2
+camera | icon | 2
