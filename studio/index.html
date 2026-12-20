@@ -1,0 +1,399 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Unlimited Video Asset — Studio</title>
+  <style>
+    :root {
+      --bg: #090b10;
+      --surface: #11151d;
+      --surface-2: #171c27;
+      --border: #252c3b;
+      --text: #eef2f7;
+      --muted: #8b96a8;
+      --accent: #f59e0b;
+      --accent-2: #22d3ee;
+      --ok: #34d399;
+      --bad: #f87171;
+      --radius: 14px;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+      background: radial-gradient(circle at 15% -10%, rgba(34,211,238,0.08), transparent 40%),
+                  radial-gradient(circle at 85% 0%, rgba(245,158,11,0.08), transparent 35%),
+                  var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 18px 28px;
+      border-bottom: 1px solid var(--border);
+      background: rgba(9,11,16,0.85);
+      backdrop-filter: blur(12px);
+      position: sticky;
+      top: 0;
+      z-index: 20;
+    }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .logo {
+      width: 34px; height: 34px; border-radius: 10px;
+      background: linear-gradient(135deg, var(--accent), var(--accent-2));
+      display: grid; place-items: center; font-weight: 800; color: #090b10; font-size: 16px;
+    }
+    .brand h1 { margin: 0; font-size: 17px; letter-spacing: -0.02em; }
+    .brand span { font-size: 12px; color: var(--muted); display: block; }
+    .badge {
+      font-size: 11px; padding: 4px 10px; border-radius: 999px;
+      border: 1px solid var(--border); color: var(--accent-2); background: rgba(34,211,238,0.08);
+    }
+    nav {
+      display: flex; gap: 8px; padding: 14px 28px; border-bottom: 1px solid var(--border);
+      overflow-x: auto;
+    }
+    nav button {
+      background: transparent; border: 1px solid transparent; color: var(--muted);
+      padding: 9px 16px; border-radius: 10px; cursor: pointer; font-weight: 600; font-size: 13px;
+      transition: all 0.15s ease;
+    }
+    nav button:hover { color: var(--text); background: var(--surface); }
+    nav button.active {
+      color: #090b10; background: var(--accent); border-color: var(--accent);
+    }
+    main { max-width: 1280px; margin: 0 auto; padding: 24px 28px 64px; }
+    section { display: none; }
+    section.active { display: block; }
+    .panel {
+      background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+      padding: 20px; margin-bottom: 18px;
+    }
+    .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    input, select, textarea {
+      background: var(--surface-2); color: var(--text); border: 1px solid var(--border);
+      border-radius: 10px; padding: 10px 12px; font-size: 14px; outline: none;
+    }
+    input:focus, select:focus, textarea:focus { border-color: var(--accent-2); }
+    .grow { flex: 1; min-width: 220px; }
+    button.primary {
+      background: linear-gradient(135deg, var(--accent), #fbbf24);
+      color: #090b10; border: none; border-radius: 10px; padding: 10px 18px;
+      font-weight: 700; cursor: pointer; font-size: 13px;
+    }
+    button.secondary {
+      background: var(--surface-2); color: var(--text); border: 1px solid var(--border);
+      border-radius: 10px; padding: 9px 14px; font-weight: 600; cursor: pointer; font-size: 13px;
+    }
+    button.secondary:hover { border-color: var(--accent-2); }
+    .grid {
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 16px;
+    }
+    .card {
+      background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+      overflow: hidden; display: flex; flex-direction: column;
+    }
+    .thumb {
+      width: 100%; aspect-ratio: 16/9; background: #0d1118; object-fit: cover;
+      display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 12px;
+    }
+    .card-body { padding: 12px; flex: 1; display: flex; flex-direction: column; gap: 8px; }
+    .card-title { font-size: 13px; font-weight: 600; line-height: 1.35; }
+    .meta { font-size: 11px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 6px; }
+    .pill {
+      padding: 2px 8px; border-radius: 999px; background: var(--surface-2);
+      border: 1px solid var(--border); font-size: 11px; color: var(--muted);
+    }
+    .pill.ok { color: var(--ok); border-color: rgba(52,211,153,0.35); }
+    .pill.warn { color: var(--accent); border-color: rgba(245,158,11,0.35); }
+    pre {
+      background: #07090d; border: 1px solid var(--border); border-radius: 10px;
+      padding: 14px; overflow: auto; font-size: 12px; color: #c7d2e5; max-height: 360px;
+    }
+    .toast {
+      position: fixed; right: 20px; bottom: 20px; background: var(--surface-2);
+      border: 1px solid var(--accent-2); color: var(--text); padding: 12px 16px;
+      border-radius: 10px; font-size: 13px; display: none; z-index: 50;
+      box-shadow: 0 12px 30px rgba(0,0,0,0.45);
+    }
+    .toast.show { display: block; }
+    .toast.err { border-color: var(--bad); color: #fecaca; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 600; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <div class="logo">U</div>
+      <div>
+        <h1>Unlimited Video Asset Studio</h1>
+        <span>AAA B-Roll, Social Downloader &amp; NLE Pipeline</span>
+      </div>
+    </div>
+    <span class="badge">v3.0 · Zero-Dep Local Studio</span>
+  </header>
+
+  <nav>
+    <button class="active" data-tab="explore">Asset Explorer</button>
+    <button data-tab="social">Social &amp; YouTube</button>
+    <button data-tab="library">Library &amp; NLE Export</button>
+    <button data-tab="doctor">Doctor &amp; MCP</button>
+  </nav>
+
+  <main>
+    <!-- Tab 1: Asset Explorer -->
+    <section id="explore" class="active">
+      <div class="panel">
+        <div class="row">
+          <input id="q" class="grow" placeholder="Search 10 free sources (e.g. ocean waves, apollo launch, vintage city)..." />
+          <select id="atype">
+            <option value="video">Video</option>
+            <option value="photo">Photo</option>
+            <option value="audio">Audio</option>
+          </select>
+          <select id="orient">
+            <option value="any">Any Aspect</option>
+            <option value="landscape">Landscape (16:9)</option>
+            <option value="portrait">Portrait (9:16)</option>
+            <option value="square">Square (1:1)</option>
+          </select>
+          <input id="asource" value="auto" style="width:140px" title="auto or comma-separated sources" />
+          <button class="primary" id="btnSearch">Search</button>
+        </div>
+      </div>
+      <div id="results" class="grid"></div>
+    </section>
+
+    <!-- Tab 2: Social & YouTube -->
+    <section id="social">
+      <div class="panel">
+        <h3 style="margin-top:0">YouTube, Instagram, TikTok &amp; Direct Media Downloader</h3>
+        <div class="row" style="margin-bottom:12px">
+          <input id="dlUrl" class="grow" placeholder="Paste YouTube / Instagram / TikTok / X / Reddit / Direct .mp4 URL or ytdlp:ID..." />
+          <button class="secondary" id="btnFormats">Inspect Formats</button>
+          <button class="secondary" id="btnTranscript">Search Transcript</button>
+        </div>
+        <div class="row">
+          <input id="trFind" placeholder="Transcript keyword (optional)" style="width:200px" />
+          <select id="dlHeight">
+            <option value="1080">1080p HD</option>
+            <option value="720">720p Fast</option>
+            <option value="2160">4K</option>
+            <option value="480">480p</option>
+          </select>
+          <select id="dlCompat">
+            <option value="editor">Editor H.264/AAC MP4</option>
+            <option value="best">Best Quality</option>
+          </select>
+          <select id="dlReframe">
+            <option value="">Original Aspect</option>
+            <option value="9:16">Reframe 9:16 (Reels/Shorts)</option>
+            <option value="1:1">Reframe 1:1 (Square)</option>
+            <option value="16:9">Reframe 16:9 (YouTube)</option>
+          </select>
+          <label style="font-size:13px;color:var(--muted)"><input type="checkbox" id="dlSponsors" /> Skip Sponsors</label>
+          <button class="primary" id="btnDownloadUrl">Download to broll/</button>
+        </div>
+      </div>
+      <pre id="socialOut">Paste a URL above to inspect formats, search transcripts, or download.</pre>
+    </section>
+
+    <!-- Tab 3: Library & NLE Export -->
+    <section id="library">
+      <div class="panel">
+        <div class="row" style="justify-content:space-between;margin-bottom:12px">
+          <h3 style="margin:0">Project Library (broll/)</h3>
+          <div class="row">
+            <button class="secondary" id="btnRefreshLib">Refresh</button>
+            <button class="secondary" id="btnCopyCredits">Copy YouTube Credits</button>
+          </div>
+        </div>
+        <div id="libTable"></div>
+      </div>
+      <div class="panel">
+        <h3 style="margin-top:0">Export Editable NLE Timeline</h3>
+        <div class="row">
+          <input id="nleManifest" class="grow" placeholder="Manifest path inside work dir (e.g. edit.json)" />
+          <select id="nleFormat">
+            <option value="all">All (FCPXML + Premiere XMEML + EDL + Markers)</option>
+            <option value="fcpxml">Final Cut / DaVinci (FCPXML v1.10)</option>
+            <option value="xmeml">Premiere Pro / After Effects (XMEML v4)</option>
+            <option value="edl">CMX 3600 EDL</option>
+            <option value="markers">Markers CSV</option>
+          </select>
+          <input id="nleOut" placeholder="Output path (e.g. nle_export)" style="width:200px" />
+          <button class="primary" id="btnExportNle">Export</button>
+        </div>
+        <pre id="nleOutLog" style="margin-top:12px">Export result will appear here.</pre>
+      </div>
+    </section>
+
+    <!-- Tab 4: Doctor & MCP -->
+    <section id="doctor">
+      <div class="panel">
+        <div class="row" style="justify-content:space-between">
+          <h3 style="margin:0">Environment Doctor</h3>
+          <button class="secondary" id="btnDoctor">Run Checkup</button>
+        </div>
+        <pre id="doctorOut" style="margin-top:12px">Loading...</pre>
+      </div>
+      <div class="panel">
+        <div class="row" style="justify-content:space-between">
+          <h3 style="margin:0">AI Agent MCP Server Config (20 Tools)</h3>
+          <button class="primary" id="btnCopyMcp">Copy Config</button>
+        </div>
+        <pre id="mcpOut" style="margin-top:12px">Loading...</pre>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast"></div>
+
+  <script>
+    const $ = id => document.getElementById(id);
+    let lastCredits = "";
+    let lastMcp = "";
+
+    function toast(msg, err = false) {
+      const el = $("toast");
+      el.textContent = msg;
+      el.className = "toast show" + (err ? " err" : "");
+      setTimeout(() => el.classList.remove("show"), 3500);
+    }
+
+    async function api(url, opts = {}) {
+      const r = await fetch(url, { headers: { "Content-Type": "application/json" }, ...opts });
+      const data = await r.json().catch(() => ({ error: "Invalid JSON response" }));
+      if (!r.ok || data.error) throw new Error(data.error || ("HTTP " + r.status));
+      return data;
+    }
+
+    document.querySelectorAll("nav button").forEach(btn => {
+      btn.onclick = () => {
+        document.querySelectorAll("nav button").forEach(b => b.classList.remove("active"));
+        document.querySelectorAll("main section").forEach(s => s.classList.remove("active"));
+        btn.classList.add("active");
+        $(btn.dataset.tab).classList.add("active");
+        if (btn.dataset.tab === "library") loadLibrary();
+        if (btn.dataset.tab === "doctor") loadDoctor();
+      };
+    });
+
+    $("btnSearch").onclick = async () => {
+      const q = $("q").value.trim();
+      if (!q) return toast("Enter a search query", true);
+      $("results").innerHTML = "<div class='pill'>Searching 10 sources in parallel...</div>";
+      try {
+        const res = await api("/api/search", {
+          method: "POST",
+          body: JSON.stringify({ query: q, type: $("atype").value, orientation: $("orient").value, source: $("asource").value, n: 6 })
+        });
+        if (!res.hits.length) {
+          $("results").innerHTML = "<div class='pill'>No matching assets found.</div>";
+          return;
+        }
+        $("results").innerHTML = res.hits.map(h => `
+          <div class="card">
+            ${h.preview && h.kind !== "audio" ? `<img class="thumb" src="${h.preview}" loading="lazy" alt="">` : `<div class="thumb">${h.kind.toUpperCase()} · ${h.source}</div>`}
+            <div class="card-body">
+              <div class="card-title">${(h.title || h.id).slice(0, 72)}</div>
+              <div class="meta">
+                <span class="pill">${h.source}</span>
+                ${h.width && h.height ? `<span class="pill">${h.width}x${h.height}</span>` : ""}
+                ${h.duration ? `<span class="pill">${h.duration}s</span>` : ""}
+                <span class="pill ${h.needs_license_review ? "warn" : "ok"}">${h.needs_license_review ? "Review" : "Open"}</span>
+              </div>
+              <button class="primary" style="margin-top:auto" onclick='dlAsset(${JSON.stringify(h.id)})'>Download</button>
+            </div>
+          </div>
+        `).join("");
+        toast(`Found ${res.hits.length} assets`);
+      } catch (e) { toast(e.message, true); $("results").innerHTML = ""; }
+    };
+
+    window.dlAsset = async (id) => {
+      toast(`Downloading ${id}...`);
+      try {
+        const res = await api("/api/download-asset", { method: "POST", body: JSON.stringify({ id }) });
+        toast(`Saved ${res.path.split(/[\\/]/).pop()}`);
+      } catch (e) { toast(e.message, true); }
+    };
+
+    $("btnFormats").onclick = async () => {
+      try {
+        const res = await api("/api/yt-formats", { method: "POST", body: JSON.stringify({ url: $("dlUrl").value.trim() }) });
+        $("socialOut").textContent = JSON.stringify(res, null, 2);
+      } catch (e) { toast(e.message, true); $("socialOut").textContent = e.message; }
+    };
+
+    $("btnTranscript").onclick = async () => {
+      try {
+        const res = await api("/api/yt-transcript", { method: "POST", body: JSON.stringify({ url: $("dlUrl").value.trim(), find: $("trFind").value.trim() || null }) });
+        $("socialOut").textContent = JSON.stringify(res, null, 2);
+      } catch (e) { toast(e.message, true); $("socialOut").textContent = e.message; }
+    };
+
+    $("btnDownloadUrl").onclick = async () => {
+      $("socialOut").textContent = "Downloading...";
+      try {
+        const res = await api("/api/download-url", {
+          method: "POST",
+          body: JSON.stringify({
+            url: $("dlUrl").value.trim(),
+            max_height: Number($("dlHeight").value),
+            compat: $("dlCompat").value,
+            reframe: $("dlReframe").value || null,
+            skip_sponsors: $("dlSponsors").checked
+          })
+        });
+        $("socialOut").textContent = JSON.stringify(res, null, 2);
+        toast("Download complete!");
+      } catch (e) { toast(e.message, true); $("socialOut").textContent = e.message; }
+    };
+
+    async function loadLibrary() {
+      try {
+        const res = await api("/api/library");
+        lastCredits = res.credits_youtube || "";
+        if (!res.files.length) {
+          $("libTable").innerHTML = "<div class='pill'>No assets in broll/ yet.</div>";
+          return;
+        }
+        $("libTable").innerHTML = `<table><thead><tr><th>File</th><th>Size</th><th>Dimensions</th><th>License</th></tr></thead><tbody>` +
+          res.files.map(f => `<tr><td>${f.name}</td><td>${(f.size_bytes/1024/1024).toFixed(2)} MB</td><td>${f.dimensions || "-"}</td><td>${f.license || "-"}</td></tr>`).join("") +
+          `</tbody></table>`;
+      } catch (e) { toast(e.message, true); }
+    }
+    $("btnRefreshLib").onclick = loadLibrary;
+    $("btnCopyCredits").onclick = () => { navigator.clipboard.writeText(lastCredits); toast("Credits copied!"); };
+
+    $("btnExportNle").onclick = async () => {
+      try {
+        const res = await api("/api/export-nle", {
+          method: "POST",
+          body: JSON.stringify({ manifest: $("nleManifest").value.trim(), format: $("nleFormat").value, out: $("nleOut").value.trim() || "nle_export" })
+        });
+        $("nleOutLog").textContent = JSON.stringify(res, null, 2);
+        toast("NLE timeline exported!");
+      } catch (e) { toast(e.message, true); $("nleOutLog").textContent = e.message; }
+    };
+
+    async function loadDoctor() {
+      try {
+        const [doc, mcp] = await Promise.all([api("/api/doctor"), api("/api/mcp-config")]);
+        $("doctorOut").textContent = JSON.stringify(doc, null, 2);
+        lastMcp = JSON.stringify(mcp, null, 2);
+        $("mcpOut").textContent = lastMcp;
+      } catch (e) { toast(e.message, true); }
+    }
+    $("btnDoctor").onclick = loadDoctor;
+    $("btnCopyMcp").onclick = () => { navigator.clipboard.writeText(lastMcp); toast("MCP config copied!"); };
+    $("q").addEventListener("keydown", e => { if (e.key === "Enter") $("btnSearch").click(); });
+  </script>
+</body>
+</html>

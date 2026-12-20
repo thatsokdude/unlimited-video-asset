@@ -112,7 +112,7 @@ foreach ($Raw in $Targets) {
     }
     if (Test-Path $Dest) { Remove-Item -LiteralPath $Dest -Recurse -Force }
     New-Item -ItemType Directory -Force -Path $Dest | Out-Null
-    foreach ($Item in @("SKILL.md", "README.md", "AGENTS.md", "LICENSE", "pyproject.toml", ".claude-plugin", "scripts", "references")) {
+    foreach ($Item in @("SKILL.md", "README.md", "AGENTS.md", "LICENSE", "pyproject.toml", ".claude-plugin", "studio", "assets", "scripts", "references")) {
       $ItemPath = Join-Path $SrcFull $Item
       if (Test-Path $ItemPath) {
         Copy-Item -LiteralPath $ItemPath -Destination (Join-Path $Dest $Item) -Recurse -Force

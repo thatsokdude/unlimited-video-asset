@@ -65,11 +65,12 @@ def test_mcp_server_initialize_tools_list_and_calls(tmp_path: Path) -> None:
     assert by_id[1]["result"]["serverInfo"]["name"] == "unlimited-video-asset"
     assert by_id[2]["result"] == {}
     tool_names = {t["name"] for t in by_id[3]["result"]["tools"]}
-    assert len(tool_names) == 16
+    assert len(tool_names) == 20
     assert {
         "doctor_checkup", "analyze_video", "search_assets", "fetch_direct_url",
         "universal_download", "ytdlp_formats", "ytdlp_transcript", "ytdlp_batch",
-        "assemble_cutaways", "format_credits",
+        "assemble_cutaways", "export_nle_timeline", "generate_proxies",
+        "build_moodboard", "detect_audio_beats", "format_credits",
     } <= tool_names
 
     doc = json.loads(by_id[4]["result"]["content"][0]["text"])
@@ -105,15 +106,19 @@ def test_unified_uva_cli_commands(tmp_path: Path) -> None:
     cred = subprocess.run([sys.executable, str(UVA_CLI), "credits", str(broll), "--format", "markdown"], capture_output=True, text=True, check=True)
     assert "Alice" in cred.stdout and "Waves" in cred.stdout
 
-    # uva reframe works on local clips
+    # uva reframe + uva export work cleanly
     src = tmp_path / "src.mp4"
     out = tmp_path / "vert.mp4"
     subprocess.run([
         "ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=blue:size=160x90:rate=15",
-        "-t", "0.5", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(src),
+        "-t", "0.8", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(src),
     ], check=True)
     subprocess.run([sys.executable, str(UVA_CLI), "reframe", str(src), "--out", str(out), "--aspect", "9:16"], check=True, capture_output=True)
     assert out.is_file()
+    mp = tmp_path / "m.json"
+    mp.write_text(json.dumps({"video": str(src), "cutaways": [{"file": str(src), "at": 0.1, "duration": 0.4}]}))
+    subprocess.run([sys.executable, str(UVA_CLI), "export", str(mp), "--format", "edl", "--out", str(tmp_path / "t.edl")], check=True, capture_output=True)
+    assert (tmp_path / "t.edl").is_file()
 
 
 def test_install_sh_safety_guards_mcp_config_and_uninstall(tmp_path: Path) -> None:

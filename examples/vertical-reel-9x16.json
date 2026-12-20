@@ -1,0 +1,25 @@
+{
+  "video": "vertical-talk.mp4",
+  "normalize_audio": true,
+  "cutaways": [
+    {
+      "file": "broll/landscape-demo.mp4",
+      "at": 1.5,
+      "duration": 2.8,
+      "fit": "contain",
+      "transition": "fade",
+      "transition_duration": 0.25,
+      "audio_volume": 0.35,
+      "duck_original": 0.4
+    },
+    {
+      "file": "broll/archival-photo.jpg",
+      "at": 5.5,
+      "duration": 2.5,
+      "motion": "pan-right",
+      "layout": "pip-tr",
+      "pip_scale": 0.44,
+      "opacity": 0.95
+    }
+  ]
+}

@@ -19,6 +19,7 @@ Examples:
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import html
 import json
 import re
@@ -281,11 +282,17 @@ def build_download_command(
     proxy: str | None = None,
     rate_limit: str | None = None,
     retries: int = 3,
+    concurrent_fragments: int = 8,
+    use_aria2: bool = False,
     platform: str | None = None,
     force: bool = False,
 ) -> list[str]:
     eff_platform = platform or detect_platform(url)
     cmd = [ytdlp_bin, "--no-warnings", "--restrict-filenames", "-o", output_template]
+    if concurrent_fragments and concurrent_fragments > 1:
+        cmd.extend(["-N", str(int(concurrent_fragments))])
+    if use_aria2 and shutil.which("aria2c"):
+        cmd.extend(["--downloader", "aria2c", "--downloader-args", "aria2c:-x 8 -k 1M"])
     if not playlist:
         cmd.append("--no-playlist")
     if playlist_items:
@@ -697,6 +704,9 @@ def _execute_get(
     proxy: str | None = None,
     rate_limit: str | None = None,
     retries: int = 3,
+    concurrent_fragments: int = 8,
+    use_aria2: bool = False,
+    fast: bool = False,
 ) -> dict[str, Any]:
     ytdlp_bin = require_ytdlp()
     url = normalize_url(url_or_id)
@@ -708,7 +718,20 @@ def _execute_get(
         raise ValueError("Use either --chapter OR --start/--end, not both.")
 
     eff_playlist = bool(playlist or platform == "youtube_playlist" or (platform == "instagram" and not single))
-    meta = summarize_info(fetch_info(ytdlp_bin, url, cookies_from_browser=cookies_from_browser, cookies=eff_cookies, proxy=proxy, retries=retries))
+    if fast and not chapter:
+        meta = {
+            "id": safe_slug(Path(urllib.parse.urlparse(url).path).name or url_or_id, max_len=24),
+            "platform": platform,
+            "extractor": platform.title(),
+            "title": "",
+            "uploader": "Unknown",
+            "url": url,
+            "license": "Unspecified / Standard License",
+            "is_open_license": False,
+            "chapters": [],
+        }
+    else:
+        meta = summarize_info(fetch_info(ytdlp_bin, url, cookies_from_browser=cookies_from_browser, cookies=eff_cookies, proxy=proxy, retries=retries))
 
     section, human_range = build_section_arg(start, end)
     chapter_title = None
@@ -723,6 +746,8 @@ def _execute_get(
         stem = safe_slug(name)
     elif chapter_title:
         stem = safe_slug(f"{meta['extractor']}-{meta['id']}-{chapter_title}", max_len=64)
+    elif fast and not chapter:
+        stem = safe_slug(f"{platform}-{meta['id']}", max_len=64)
     else:
         stem = safe_slug(f"{meta['extractor']}-{meta['id']}-{meta['title']}", max_len=64)
 
@@ -761,6 +786,8 @@ def _execute_get(
         proxy=proxy,
         rate_limit=rate_limit,
         retries=retries,
+        concurrent_fragments=concurrent_fragments,
+        use_aria2=use_aria2,
         platform=platform,
         force=force,
     )
@@ -950,6 +977,9 @@ def cmd_get(args: argparse.Namespace) -> int:
         proxy=args.proxy,
         rate_limit=args.rate_limit,
         retries=args.retries,
+        concurrent_fragments=args.concurrent_fragments,
+        use_aria2=args.use_aria2,
+        fast=args.fast,
     )
     if args.json:
         print(json.dumps(res, indent=2))
@@ -968,11 +998,10 @@ def cmd_batch(args: argparse.Namespace) -> int:
     urls = _load_batch_urls(args.sources)
     if not urls:
         raise ValueError("No URLs provided to batch.")
-    succeeded: list[dict[str, Any]] = []
-    failed: list[dict[str, str]] = []
     out_dir = Path(args.out_dir)
+    workers = max(1, min(int(getattr(args, "workers", 4)), 8))
 
-    for url in urls:
+    def _run_one(url: str) -> tuple[bool, dict[str, Any]]:
         try:
             res = _execute_get(
                 url,
@@ -994,11 +1023,24 @@ def cmd_batch(args: argparse.Namespace) -> int:
                 proxy=args.proxy,
                 rate_limit=args.rate_limit,
                 retries=args.retries,
+                concurrent_fragments=args.concurrent_fragments,
+                use_aria2=args.use_aria2,
+                fast=args.fast,
                 force=args.force,
             )
-            succeeded.append(res)
+            return True, res
         except Exception as exc:
-            failed.append({"url": url, "error": str(exc)})
+            return False, {"url": url, "error": str(exc)}
+
+    succeeded: list[dict[str, Any]] = []
+    failed: list[dict[str, str]] = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(workers, len(urls))) as pool:
+        outcomes = list(pool.map(_run_one, urls))
+    for ok, payload in outcomes:
+        if ok:
+            succeeded.append(payload)
+        else:
+            failed.append(payload)  # type: ignore[arg-type]
 
     report = {"total": len(urls), "succeeded": succeeded, "failed": failed}
     if args.json:
@@ -1093,6 +1135,9 @@ def _add_common_download_flags(p: argparse.ArgumentParser) -> None:
     p.add_argument("--proxy", default=None)
     p.add_argument("--rate-limit", default=None, help="Max download rate (e.g. 5M)")
     p.add_argument("--retries", type=int, default=3)
+    p.add_argument("--concurrent-fragments", "-N", type=int, default=8, help="Concurrent fragment downloads (default: 8)")
+    p.add_argument("--use-aria2", action="store_true", help="Use aria2c external downloader if installed")
+    p.add_argument("--fast", action="store_true", help="Skip separate pre-download metadata probe for faster startup")
     p.add_argument("--force", action="store_true", help="Overwrite existing output file")
     p.add_argument("--json", action="store_true")
 
@@ -1141,8 +1186,9 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--embed-subs", action="store_true")
     g.add_argument("--name", default=None, help="Custom output filename stem")
 
-    bt = sub.add_parser("batch", help="Resilient batch download from multiple URLs/IDs or @urls.txt")
+    bt = sub.add_parser("batch", help="Resilient parallel batch download from multiple URLs/IDs or @urls.txt")
     bt.add_argument("sources", nargs="+", help="URLs, ytdlp:IDs, or @urls.txt file")
+    bt.add_argument("--workers", type=int, default=4, help="Parallel download workers (1-8, default: 4)")
     _add_common_download_flags(bt)
 
     sb = sub.add_parser("subs", help="Download subtitles/transcript files to a folder")

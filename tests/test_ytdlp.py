@@ -65,6 +65,7 @@ def test_download_command_editor_compat_sponsors_instagram_tiktok(tmp_path: Path
         cookies=str(cookies),
     )
     assert "-S" in cmd_yt and "vcodec:h264" in cmd_yt[cmd_yt.index("-S") + 1]
+    assert "-N" in cmd_yt and cmd_yt[cmd_yt.index("-N") + 1] == "8"
     assert "--sponsorblock-remove" in cmd_yt
     assert "--download-sections" in cmd_yt
     assert "--cookies" in cmd_yt and "--no-playlist" in cmd_yt

@@ -94,8 +94,8 @@ Or copy-paste into your MCP client:
 }
 ```
 
-### Available MCP Tools (16)
-- `doctor_checkup` — verify `ffmpeg`, `ffprobe`, `yt-dlp`, filters, cache & optional live network checks (all 5 zero-key APIs)
+### Available MCP Tools (20)
+- `doctor_checkup` — verify `ffmpeg`, `ffprobe`, `yt-dlp`, `aria2c`, HW H.264 encoder, Studio UI, filters, cache & all 5 zero-key APIs
 - `analyze_video` — probe dimensions/rotation/FPS/duration, scene cuts, silences, storyboard sheet & skeleton manifest
 - `list_asset_sources` — list all 10 sources (5 zero-key + 5 optional keyed) and readiness
 - `search_assets` — parallel search across Wikimedia, NASA, Archive, ArtIC, Cleveland Art, Pexels, Pixabay, Unsplash, Freesound, Giphy
@@ -107,9 +107,13 @@ Or copy-paste into your MCP client:
 - `ytdlp_info` — inspect metadata, platform, chapters & license for URL or `ytdlp:VIDEO_ID`
 - `ytdlp_formats` — inspect available resolutions, codecs, FPS, and stream sizes
 - `ytdlp_transcript` — clean, deduplicated timestamped transcript with `find` keyword search
-- `ytdlp_download` — download YouTube (chapters, SponsorBlock, playlists), Instagram (carousels), TikTok, or web clips + optional 9:16/16:9/1:1 reframing
-- `ytdlp_batch` — resilient multi-URL download returning succeeded and failed lists
-- `assemble_cutaways` — render cutaways (Ken Burns, PiP, split, grades, credits, music bed, ducking, QC sheet)
+- `ytdlp_download` — download YouTube (chapters, SponsorBlock, playlists), Instagram (carousels), TikTok, or web clips + reframing + `-N` concurrent fragments + `--fast`
+- `ytdlp_batch` — resilient parallel multi-URL download (`workers`, `concurrent_fragments`, `fast`)
+- `assemble_cutaways` — render cutaways (Ken Burns, PiP, split, grades, credits, mirror, vignette, opacity, letterbox, music bed, loudnorm, draft, HW accel)
+- `export_nle_timeline` — export manifest to Final Cut / DaVinci (`fcpxml`), Premiere / AE (`xmeml`), `edl`, `markers`, or `all`
+- `generate_proxies` — parallel ProRes 422 Proxy (`.mov`) or fast 720p H.264 (`.mp4`) editing proxies
+- `build_moodboard` — stitch a folder of videos & photos into a single visual contact sheet
+- `detect_audio_beats` — detect audio energy peaks / beat drops & estimate BPM
 - `format_credits` — compile `SOURCES.json` into `youtube`, `markdown`, or `json` credits
 
 ---

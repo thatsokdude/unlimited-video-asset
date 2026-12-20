@@ -4,14 +4,14 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "unlimited-video-asset"
-version = "2.1.0"
-description = "Open-source AI agent skill, CLI, and MCP server for unlimited B-roll, zero-key public-domain archives, free stock libraries, yt-dlp clip fetching, video analysis, and pro cutaway assembly."
+version = "3.0.0"
+description = "AAA Studio Edition: Open-source AI agent skill, local Web Studio UI, unified CLI, NLE timeline exporter (FCPXML/XMEML/EDL), and 20-tool zero-dep MCP server for B-roll, YouTube/IG/TikTok, and motion graphics."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.9"
 dependencies = []
-keywords = ["ai-agent", "mcp", "b-roll", "yt-dlp", "ffmpeg", "video-editing", "stock-footage"]
+keywords = ["ai-agent", "mcp", "b-roll", "yt-dlp", "ffmpeg", "premiere-pro", "davinci-resolve", "final-cut-pro", "motion-graphics", "fcpxml"]
 classifiers = [
     "Programming Language :: Python :: 3",
     "Topic :: Multimedia :: Video",
@@ -24,6 +24,10 @@ Repository = "https://github.com/thatsokdude/unlimited-video-asset"
 [project.scripts]
 uva = "scripts.uva:main"
 uva-mcp = "scripts.mcp_server:main"
+uva-studio = "scripts.studio:main"
 
 [tool.setuptools]
-packages = ["scripts"]
+packages = ["scripts", "studio"]
+
+[tool.setuptools.package-data]
+studio = ["index.html"]

@@ -319,3 +319,39 @@ def test_short_video_qc_and_mkv_output(tmp_path: Path) -> None:
     assert "-movflags" not in res["command"]
     assert out.is_file()
     assert (qc_dir / "qc-sheet.jpg").is_file()
+
+
+def test_draft_letterbox_vignette_mirror_opacity_and_normalize(tmp_path: Path) -> None:
+    src = tmp_path / "hd.mp4"
+    clip = tmp_path / "ov.mp4"
+    make_video(src, "blue", 1.5, size="1600x900", freq=440, fps=15)
+    make_video(clip, "red", 1.0, size="320x180", freq=None, fps=15)
+
+    mp = tmp_path / "cinema.json"
+    mp.write_text(json.dumps({
+        "video": "hd.mp4",
+        "letterbox": "2.39:1",
+        "cutaways": [{
+            "file": "ov.mp4",
+            "at": 0.2,
+            "duration": 0.8,
+            "mirror": True,
+            "vignette": True,
+            "opacity": 0.65,
+        }],
+    }))
+    out = tmp_path / "draft.mp4"
+    proc = subprocess.run(
+        [sys.executable, str(ASSEMBLE), str(mp), "--out", str(out), "--draft", "--hwaccel", "auto", "--normalize-audio", "--json"],
+        capture_output=True, text=True, check=True,
+    )
+    res = json.loads(proc.stdout)
+    assert res["draft"] is True
+    assert res["letterbox"] == "2.39:1"
+    assert res["normalized_audio"] is True
+    assert res["audio_mode"] == "normalized"
+    # Draft caps longest edge to 1280px
+    assert probe_dims(out) == (1280, 720)
+    # Top cinema letterbox bar should be pure black
+    r, g, b = sample_rgb(out, 0.5, crop="crop=20:10:640:2")
+    assert r < 20 and g < 20 and b < 20

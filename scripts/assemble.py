@@ -36,10 +36,11 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from _common import display_dimensions, escape_drawtext, extract_duration
+from _common import detect_hw_h264_encoder, display_dimensions, escape_drawtext, extract_duration
 
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff"}
 FASTSTART_EXTS = {".mp4", ".mov", ".m4v"}
+LETTERBOX_RATIOS = {"2.39:1": 2.39, "2.35:1": 2.35, "1.85:1": 1.85}
 VALID_LAYOUTS = {
     "full",
     "pip-tr",
@@ -260,6 +261,10 @@ def build_plan(
     *,
     force: bool = False,
     auto_even: bool = False,
+    draft: bool = False,
+    hwaccel: str = "none",
+    threads: int | None = None,
+    normalize_audio: bool = False,
     text_dir: Path | None = None,
 ) -> dict[str, Any]:
     if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
@@ -280,7 +285,11 @@ def build_plan(
     if output == source:
         raise ValueError("Output path must not be the same as the source video")
 
-    effective_auto_even = bool(auto_even or manifest.get("auto_even", False))
+    effective_auto_even = bool(auto_even or manifest.get("auto_even", False) or draft)
+    effective_normalize = bool(normalize_audio or manifest.get("normalize_audio", False))
+    letterbox = manifest.get("letterbox")
+    if letterbox is not None and str(letterbox) not in LETTERBOX_RATIOS:
+        raise ValueError(f"Invalid letterbox '{letterbox}'. Valid: {', '.join(LETTERBOX_RATIOS)}")
 
     src_info = probe(source)
     vstream = next((s for s in src_info.get("streams", []) if s.get("codec_type") == "video"), None)
@@ -294,6 +303,10 @@ def build_plan(
         )
     width = raw_w + (raw_w % 2) if effective_auto_even else raw_w
     height = raw_h + (raw_h % 2) if effective_auto_even else raw_h
+    if draft and max(width, height) > 1280:
+        scale_f = 1280.0 / max(width, height)
+        width = even(int(round(width * scale_f)))
+        height = even(int(round(height * scale_f)))
     src_fps = parse_fps(vstream.get("avg_frame_rate") or vstream.get("r_frame_rate"))
     src_duration = extract_duration(src_info)
     if src_duration is None or src_duration <= 0:
@@ -303,12 +316,15 @@ def build_plan(
     if not isinstance(cuts, list) or not cuts:
         raise ValueError("cutaways must be a non-empty list")
 
-    crf = int(manifest.get("crf", 18))
+    crf = 26 if draft else int(manifest.get("crf", 18))
     if not (0 <= crf <= 51):
         raise ValueError("crf must be between 0 and 51")
-    preset = str(manifest.get("preset", "medium"))
+    preset = "ultrafast" if draft else str(manifest.get("preset", "medium"))
 
-    cmd: list[str] = ["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-i", str(source)]
+    cmd: list[str] = ["ffmpeg", "-nostdin", "-loglevel", "error", "-y"]
+    if threads and threads > 0:
+        cmd.extend(["-threads", str(int(threads))])
+    cmd.extend(["-i", str(source)])
     v_filters: list[str] = []
     a_filters: list[str] = []
     audio_mix_labels: list[str] = []
@@ -318,7 +334,10 @@ def build_plan(
 
     base_label = "[0:v:0]"
     if width != raw_w or height != raw_h:
-        v_filters.append(f"[0:v:0]pad={width}:{height}:0:0:black[src_even]")
+        if draft and max(raw_w, raw_h) > 1280:
+            v_filters.append(f"[0:v:0]scale={width}:{height}:force_original_aspect_ratio=decrease,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:black,setsar=1[src_even]")
+        else:
+            v_filters.append(f"[0:v:0]pad={width}:{height}:0:0:black[src_even]")
         base_label = "[src_even]"
 
     next_input_idx = 1
@@ -406,9 +425,13 @@ def build_plan(
             v_filters.extend(fit_filter_chain(f"[trim{idx}]", f"[raw{idx}]", tw, th, fit, idx))
 
         post_ops: list[str] = []
+        if cut.get("mirror"):
+            post_ops.append("hflip")
         grade_expr = GRADE_FILTERS[grade]
         if grade_expr:
             post_ops.append(grade_expr)
+        if cut.get("vignette"):
+            post_ops.append("vignette=PI/5")
 
         applied_credit = None
         if credit_text:
@@ -424,9 +447,14 @@ def build_plan(
             else:
                 warnings.append(f"Skipped credit burn-in on cutaway #{idx}: ffmpeg drawtext filter is unavailable.")
 
+        opacity = number(cut.get("opacity", 1.0), "opacity", max_val=1.0)
         if layout.startswith("pip-"):
             post_ops.append("format=yuva420p")
             post_ops.append("pad=w=iw+8:h=ih+8:x=4:y=4:color=white@0.85")
+        if opacity < 0.999:
+            if "format=yuva420p" not in post_ops:
+                post_ops.append("format=yuva420p")
+            post_ops.append(f"colorchannelmixer=aa={opacity:.4f}")
         if transition == "fade" and transition_dur > 0:
             td = min(transition_dur, duration / 2.0)
             fade_out_st = max(0.0, duration - td)
@@ -549,31 +577,52 @@ def build_plan(
                 f"{inputs_str}amix=inputs={len(audio_mix_labels)}:duration=longest:dropout_transition=0:normalize=0[aout]"
             )
 
+    final_v_label = f"[v{len(cuts) - 1}]"
+    if letterbox is not None:
+        ratio = LETTERBOX_RATIOS[str(letterbox)]
+        target_active_h = even(int(round(width / ratio)))
+        if target_active_h < height:
+            bar_h = max(2, (height - target_active_h) // 2)
+            v_filters.append(
+                f"{final_v_label}drawbox=x=0:y=0:w=iw:h={bar_h}:color=black:t=fill,"
+                f"drawbox=x=0:y=ih-{bar_h}:w=iw:h={bar_h}:color=black:t=fill[v_lb]"
+            )
+            final_v_label = "[v_lb]"
+
+    reencode_audio = mix_audio or (effective_normalize and src_has_audio)
+    final_a_label = "[aout]"
+    if effective_normalize and src_has_audio:
+        if mix_audio:
+            a_filters.append("[aout]loudnorm=I=-14:TP=-1.5:LRA=11[aout_norm]")
+            final_a_label = "[aout_norm]"
+        else:
+            a_filters.append("[0:a:0]loudnorm=I=-14:TP=-1.5:LRA=11[aout_norm]")
+            final_a_label = "[aout_norm]"
+
     all_filters = v_filters + a_filters
     temp_out = output.with_name(output.stem + ".tmp" + output.suffix)
     cmd.extend([
         "-filter_complex",
         ";".join(all_filters),
         "-map",
-        f"[v{len(cuts) - 1}]",
+        final_v_label,
     ])
-    if mix_audio:
-        cmd.extend(["-map", "[aout]", "-c:a", "aac", "-b:a", "192k"])
+    if reencode_audio:
+        cmd.extend(["-map", final_a_label, "-c:a", "aac", "-b:a", "192k"])
     else:
         cmd.extend(["-map", "0:a?", "-c:a", "copy"])
 
-    cmd.extend([
-        "-map_metadata",
-        "0",
-        "-c:v",
-        "libx264",
-        "-preset",
-        preset,
-        "-crf",
-        str(crf),
-        "-pix_fmt",
-        "yuv420p",
-    ])
+    if hwaccel == "auto":
+        enc_name, enc_extra = detect_hw_h264_encoder()
+    else:
+        enc_name, enc_extra = "libx264", []
+
+    cmd.extend(["-map_metadata", "0", "-c:v", enc_name])
+    if enc_name == "libx264":
+        cmd.extend(["-preset", preset, "-crf", str(crf)])
+    else:
+        cmd.extend(enc_extra)
+    cmd.extend(["-pix_fmt", "yuv420p"])
     if output.suffix.lower() in FASTSTART_EXTS:
         cmd.extend(["-movflags", "+faststart"])
     cmd.append(str(temp_out))
@@ -587,7 +636,11 @@ def build_plan(
         "rotation": src_rotation,
         "fps": round(src_fps, 3),
         "duration": round(src_duration, 3),
-        "audio_mode": "mixed" if mix_audio else ("copy" if src_has_audio else "none"),
+        "encoder": enc_name,
+        "draft": draft,
+        "letterbox": str(letterbox) if letterbox else None,
+        "normalized_audio": bool(effective_normalize and src_has_audio),
+        "audio_mode": "mixed" if mix_audio else ("normalized" if (effective_normalize and src_has_audio) else ("copy" if src_has_audio else "none")),
         "music": music_summary,
         "cutaways": cut_summary,
         "warnings": warnings,
@@ -675,10 +728,23 @@ def run(
     force: bool = False,
     dry_run: bool = False,
     auto_even: bool = False,
+    draft: bool = False,
+    hwaccel: str = "none",
+    threads: int | None = None,
+    normalize_audio: bool = False,
     qc_dir: str | Path | None = None,
 ) -> dict[str, Any]:
     if dry_run:
-        return build_plan(Path(manifest_path), Path(output_path), force=force, auto_even=auto_even)
+        return build_plan(
+            Path(manifest_path),
+            Path(output_path),
+            force=force,
+            auto_even=auto_even,
+            draft=draft,
+            hwaccel=hwaccel,
+            threads=threads,
+            normalize_audio=normalize_audio,
+        )
 
     with tempfile.TemporaryDirectory(prefix="uva-text-") as tmp_text:
         plan = build_plan(
@@ -686,6 +752,10 @@ def run(
             Path(output_path),
             force=force,
             auto_even=auto_even,
+            draft=draft,
+            hwaccel=hwaccel,
+            threads=threads,
+            normalize_audio=normalize_audio,
             text_dir=Path(tmp_text),
         )
         output = Path(plan["output"])
@@ -713,6 +783,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", required=True, help="Output video path (must not exist unless --force)")
     parser.add_argument("--force", action="store_true", help="Overwrite existing output file")
     parser.add_argument("--auto-even", action="store_true", help="Pad odd source dimensions by 1px for H.264 compatibility")
+    parser.add_argument("--draft", "--preview", action="store_true", dest="draft", help="Fast max-720p ultrafast preview render")
+    parser.add_argument("--hwaccel", default="none", choices=["none", "auto"], help="Auto-detect verified GPU H.264 encoder")
+    parser.add_argument("--threads", type=int, default=None, help="FFmpeg thread count override")
+    parser.add_argument("--normalize-audio", action="store_true", help="Normalize final audio to -14 LUFS (EBU R128)")
     parser.add_argument("--dry-run", action="store_true", help="Validate manifest and print render plan without rendering")
     parser.add_argument("--qc-dir", default=None, help="Generate before/mid/after QC frames and contact sheet")
     parser.add_argument("--json", action="store_true", help="Output structured JSON result")
@@ -725,6 +799,10 @@ def main(argv: list[str] | None = None) -> int:
             force=args.force,
             dry_run=args.dry_run,
             auto_even=args.auto_even,
+            draft=args.draft,
+            hwaccel=args.hwaccel,
+            threads=args.threads,
+            normalize_audio=args.normalize_audio,
             qc_dir=args.qc_dir,
         )
     except (KeyError, ValueError, OSError, subprocess.CalledProcessError, json.JSONDecodeError) as exc:
@@ -733,7 +811,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.json or args.dry_run:
         print(json.dumps(result, indent=2))
     else:
-        print(f"B-roll edit: {result['output']} ({len(result['cutaways'])} cutaway(s), audio={result['audio_mode']})")
+        print(f"B-roll edit: {result['output']} ({len(result['cutaways'])} cutaway(s), audio={result['audio_mode']}, enc={result['encoder']})")
         for w in result.get("warnings", []):
             print(f"[warning] {w}", file=sys.stderr)
         if result.get("qc", {}).get("sheet"):

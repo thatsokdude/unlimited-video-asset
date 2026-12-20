@@ -1,13 +1,13 @@
 ---
 name: unlimited-video-asset
-description: Download social media & web videos (YouTube incl. Shorts/playlists/chapters/SponsorBlock/formats/transcripts, Instagram Reels & carousels, TikTok watermark-free H.264, X, Reddit, Vimeo, SoundCloud & 1,000+ yt-dlp sites) or direct media URLs; search 10 free asset sources (5 zero-key: Wikimedia, NASA, Internet Archive, Art Institute of Chicago, Cleveland Museum of Art; + 5 optional keyed: Pexels, Pixabay, Unsplash, Freesound, Giphy); reframe to 9:16/16:9/1:1; analyze videos; and assemble pro-grade cutaways with zero Python dependencies. Works as a SKILL.md skill, unified CLI (uva), or MCP stdio server (16 tools).
+description: Download social media & web videos (YouTube incl. Shorts/playlists/chapters/SponsorBlock/formats/transcripts, Instagram Reels & carousels, TikTok watermark-free H.264, X, Reddit, Vimeo, SoundCloud & 1,000+ yt-dlp sites) or direct media URLs; search 10 free asset sources (5 zero-key: Wikimedia, NASA, Internet Archive, Art Institute of Chicago, Cleveland Museum of Art; + 5 optional keyed: Pexels, Pixabay, Unsplash, Freesound, Giphy); export NLE timelines (FCPXML/XMEML/EDL/Markers); run motion-graphics tools (proxy/frames/moodboard/loudnorm/beats); launch the local Web Studio UI (uva studio); reframe to 9:16/16:9/1:1; analyze videos; and assemble pro-grade cutaways with zero Python dependencies. Works as a SKILL.md skill, unified CLI (uva), or MCP stdio server (20 tools).
 ---
 
-# Unlimited Video Asset (v2.1)
+# Unlimited Video Asset (v3.0 — AAA Studio Edition)
 
-An all-in-one **social media video downloader**, **10-source free internet asset engine**, **video analyzer**, and **cutaway assembler** for AI agents. Works **out of the box with zero API keys** via 5 open-access archives (**Wikimedia Commons, NASA, Internet Archive, Art Institute of Chicago, Cleveland Museum of Art**) plus **`yt-dlp`** and **direct URL fetching**, and unlocks 5 more catalogs when optional free API keys are set (`PEXELS_API_KEY`, `PIXABAY_API_KEY`, `UNSPLASH_ACCESS_KEY`, `FREESOUND_API_KEY`, `GIPHY_API_KEY`).
+An all-in-one **social media video downloader**, **10-source free internet asset engine**, **motion-graphics & audio suite**, **NLE timeline exporter (`FCPXML` / `XMEML` / `EDL` / `Markers`)**, **local Web Studio UI**, and **cutaway assembler** for AI agents. Works **out of the box with zero API keys** via 5 open-access archives (**Wikimedia Commons, NASA, Internet Archive, Art Institute of Chicago, Cleveland Museum of Art**) plus **`yt-dlp`** and **direct URL fetching**, and unlocks 5 more catalogs when optional free API keys are set (`PEXELS_API_KEY`, `PIXABAY_API_KEY`, `UNSPLASH_ACCESS_KEY`, `FREESOUND_API_KEY`, `GIPHY_API_KEY`).
 
-> `<SKILL_DIR>` refers to the folder where this skill is installed. Invoke via `python3 <SKILL_DIR>/scripts/uva.py`, individual scripts, or the zero-dependency MCP server (`python3 <SKILL_DIR>/scripts/mcp_server.py` — 16 tools; see [references/agent-integrations.md](references/agent-integrations.md)).
+> `<SKILL_DIR>` refers to the folder where this skill is installed. Invoke via `python3 <SKILL_DIR>/scripts/uva.py`, individual scripts, the dark-cinema Local Web Studio (`uva studio`), or the zero-dependency MCP server (`python3 <SKILL_DIR>/scripts/mcp_server.py` — 20 tools; see [references/agent-integrations.md](references/agent-integrations.md)).
 
 ## 0. Run an Environment Checkup First
 
@@ -76,6 +76,24 @@ Read [references/workflow-guide.md](references/workflow-guide.md) and [reference
 ```bash
 python3 <SKILL_DIR>/scripts/uva.py analyze input.mp4 --pacing medium --contact-sheet work/storyboard.jpg --emit-manifest work/edit.json --json
 python3 <SKILL_DIR>/scripts/uva.py assemble work/edit.json --out output/final.mp4 --dry-run
-python3 <SKILL_DIR>/scripts/uva.py assemble work/edit.json --out output/final.mp4 --qc-dir work/qc/
+python3 <SKILL_DIR>/scripts/uva.py assemble work/edit.json --out output/draft.mp4 --draft --hwaccel auto
+python3 <SKILL_DIR>/scripts/uva.py assemble work/edit.json --out output/final.mp4 --normalize-audio --qc-dir work/qc/
 python3 <SKILL_DIR>/scripts/uva.py credits broll/ --format youtube
+```
+
+## 4. Pro NLE Timeline Export, Motion Suite & Local Studio
+
+```bash
+# Export editable timelines (Final Cut / Resolve / Premiere / After Effects)
+python3 <SKILL_DIR>/scripts/uva.py export work/edit.json --format all --out nle_export/
+
+# Parallel editing proxies, textures, moodboard, loudness normalization & beat detection
+python3 <SKILL_DIR>/scripts/uva.py proxy broll/ --out-dir proxies/ --codec prores --workers 4
+python3 <SKILL_DIR>/scripts/uva.py frames input.mp4 --out-dir refs/ --every 2.0 --max-frames 16
+python3 <SKILL_DIR>/scripts/uva.py moodboard broll/ --out work/moodboard.jpg --cols 4
+python3 <SKILL_DIR>/scripts/uva.py loudnorm output/final.mp4 --out output/final_yt.mp4 --target -14
+python3 <SKILL_DIR>/scripts/uva.py beats audio/music.mp3 --json
+
+# Launch local dark-cinema Web Studio UI
+python3 <SKILL_DIR>/scripts/uva.py studio --port 8787
 ```

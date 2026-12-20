@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 320" width="1200" height="320" role="img" aria-label="Unlimited Video Asset v3.0 — AAA Studio Edition">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#07090e"/>
+      <stop offset="55%" stop-color="#0f1420"/>
+      <stop offset="100%" stop-color="#0a0e17"/>
+    </linearGradient>
+    <radialGradient id="glow1" cx="18%" cy="15%" r="48%">
+      <stop offset="0%" stop-color="#22d3ee" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#22d3ee" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glow2" cx="84%" cy="18%" r="46%">
+      <stop offset="0%" stop-color="#f59e0b" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#f59e0b" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="brandGrad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#fbbf24"/>
+      <stop offset="50%" stop-color="#f59e0b"/>
+      <stop offset="100%" stop-color="#22d3ee"/>
+    </linearGradient>
+    <linearGradient id="lineGrad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#22d3ee" stop-opacity="0.8"/>
+      <stop offset="100%" stop-color="#f59e0b" stop-opacity="0.8"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1200" height="320" rx="20" fill="url(#bg)"/>
+  <rect width="1200" height="320" rx="20" fill="url(#glow1)"/>
+  <rect width="1200" height="320" rx="20" fill="url(#glow2)"/>
+  <rect x="1" y="1" width="1198" height="318" rx="19" fill="none" stroke="#253044" stroke-width="1.5"/>
+
+  <!-- Subtle filmstrip accent bars -->
+  <g opacity="0.16" fill="#94a3b8">
+    <rect x="44" y="24" width="16" height="8" rx="2"/><rect x="74" y="24" width="16" height="8" rx="2"/>
+    <rect x="104" y="24" width="16" height="8" rx="2"/><rect x="134" y="24" width="16" height="8" rx="2"/>
+    <rect x="1050" y="24" width="16" height="8" rx="2"/><rect x="1080" y="24" width="16" height="8" rx="2"/>
+    <rect x="1110" y="24" width="16" height="8" rx="2"/><rect x="1140" y="24" width="16" height="8" rx="2"/>
+  </g>
+
+  <!-- Title badge -->
+  <rect x="64" y="54" width="248" height="28" rx="14" fill="#131a29" stroke="#2d3a52"/>
+  <circle cx="82" cy="68" r="4.5" fill="#34d399"/>
+  <text x="95" y="72.5" font-family="-apple-system,Segoe UI,Inter,sans-serif" font-size="12" font-weight="700" fill="#cbd5e1" letter-spacing="0.8">v3.0 · AAA STUDIO EDITION</text>
+
+  <!-- Main Heading -->
+  <text x="64" y="132" font-family="-apple-system,Segoe UI,Inter,sans-serif" font-size="52" font-weight="800" fill="#f8fafc" letter-spacing="-1.2">Unlimited Video Asset</text>
+  <text x="64" y="166" font-family="-apple-system,Segoe UI,Inter,sans-serif" font-size="19" font-weight="500" fill="#94a3b8">AI-native B-roll engine, social downloader, motion suite &amp; NLE timeline exporter — zero Python dependencies.</text>
+
+  <!-- Pipeline cards -->
+  <g transform="translate(64,198)">
+    <!-- Box 1 -->
+    <rect x="0" y="0" width="320" height="74" rx="12" fill="#111726" stroke="#28354d"/>
+    <text x="18" y="27" font-family="-apple-system,Segoe UI,Inter,sans-serif" font-size="12" font-weight="700" fill="#22d3ee" letter-spacing="0.6">INGEST · 10 SOURCES + SOCIAL</text>
+    <text x="18" y="50" font-family="-apple-system,Segoe UI,Inter,sans-serif" font-size="14" font-weight="600" fill="#e2e8f0">YouTube · IG · TikTok · NASA · CC0</text>
+
+    <!-- Arrow 1 -->
+    <line x1="326" y1="37" x2="366" y2="37" stroke="url(#lineGrad)" stroke-width="2.5"/>
+    <polygon points="366,31 378,37 366,43" fill="#f59e0b"/>
+
+    <!-- Box 2 -->
+    <rect x="384" y="0" width="304" height="74" rx="12" fill="#111726" stroke="#28354d"/>
+    <text x="402" y="27" font-family="-apple-system,Segoe UI,Inter,sans-serif" font-size="12" font-weight="700" fill="#fbbf24" letter-spacing="0.6">ORCHESTRATE · AGENT &amp; STUDIO</text>
+    <text x="402" y="50" font-family="-apple-system,Segoe UI,Inter,sans-serif" font-size="14" font-weight="600" fill="#e2e8f0">20 MCP Tools · Local Web UI · CLI</text>
+
+    <!-- Arrow 2 -->
+    <line x1="694" y1="37" x2="734" y2="37" stroke="url(#lineGrad)" stroke-width="2.5"/>
+    <polygon points="734,31 746,37 734,43" fill="#22d3ee"/>
+
+    <!-- Box 3 -->
+    <rect x="752" y="0" width="320" height="74" rx="12" fill="#111726" stroke="#28354d"/>
+    <text x="770" y="27" font-family="-apple-system,Segoe UI,Inter,sans-serif" font-size="12" font-weight="700" fill="#34d399" letter-spacing="0.6">DELIVER · PRO TIMELINES &amp; MP4</text>
+    <text x="770" y="50" font-family="-apple-system,Segoe UI,Inter,sans-serif" font-size="14" font-weight="600" fill="#e2e8f0">Premiere · Resolve · FCP · 9:16</text>
+  </g>
+
+  <!-- Bottom gradient accent line -->
+  <rect x="64" y="294" width="1072" height="3" rx="1.5" fill="url(#brandGrad)" opacity="0.85"/>
+</svg>

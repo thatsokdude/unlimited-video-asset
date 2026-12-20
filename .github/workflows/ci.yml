@@ -43,6 +43,9 @@ jobs:
           test -f /tmp/ci-uva-install/SKILL.md
           test -f /tmp/ci-uva-install/AGENTS.md
           test -f /tmp/ci-uva-install/scripts/mcp_server.py
+          test -f /tmp/ci-uva-install/studio/index.html
+          test -f /tmp/ci-uva-install/assets/banner.svg
           python3 -m pip install --no-deps .
           uva doctor --json > /dev/null
+          uva-studio --help > /dev/null
           rm -rf /tmp/ci-uva-install

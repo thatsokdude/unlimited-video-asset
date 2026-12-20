@@ -245,6 +245,8 @@ install_to() {
       "$SCRIPT_DIR/LICENSE" \
       "$SCRIPT_DIR/pyproject.toml" \
       "$SCRIPT_DIR/.claude-plugin" \
+      "$SCRIPT_DIR/studio" \
+      "$SCRIPT_DIR/assets" \
       "$SCRIPT_DIR/scripts" \
       "$SCRIPT_DIR/references" \
       "$target/"

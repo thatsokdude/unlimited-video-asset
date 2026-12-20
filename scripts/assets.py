@@ -426,31 +426,29 @@ def search_wikimedia(query: str, kind: str, n: int, orientation: str = "any") ->
 
 
 def search_nasa(query: str, kind: str, n: int, orientation: str = "any") -> list[dict[str, Any]]:
-    """Zero-key Public Domain search on the NASA Image and Video Library."""
+    """Zero-key Public Domain search on the NASA Image and Video Library (parallel collection fetch)."""
     media_type = {"video": "video", "photo": "image", "audio": "audio"}[kind]
     page_size = min(30, max(n * 2, 10))
     params = {"q": query, "media_type": media_type, "page_size": str(page_size)}
     data = http_json(f"https://images-api.nasa.gov/search?{urllib.parse.urlencode(params)}")
     items = (data.get("collection") or {}).get("items") or []
-    out: list[dict[str, Any]] = []
-    for item in items:
+
+    def _fetch_one(item: dict[str, Any]) -> dict[str, Any] | None:
         meta_list = item.get("data") or []
         if not meta_list:
-            continue
+            return None
         meta = meta_list[0]
         nasa_id = meta.get("nasa_id")
         collection_href = item.get("href")
         if not nasa_id or not collection_href:
-            continue
-        asset_url = None
+            return None
         try:
-            assets = http_json(collection_href, timeout=15)
-            if isinstance(assets, list):
-                asset_url = _pick_nasa_asset(assets, kind)
+            assets_list = http_json(collection_href, timeout=15)
+            asset_url = _pick_nasa_asset(assets_list, kind) if isinstance(assets_list, list) else None
         except Exception:
-            continue
+            return None
         if not asset_url:
-            continue
+            return None
         preview = None
         for link in item.get("links") or []:
             if link.get("rel") == "preview":
@@ -458,7 +456,7 @@ def search_nasa(query: str, kind: str, n: int, orientation: str = "any") -> list
                 break
         center = meta.get("center") or "NASA"
         creator = meta.get("photographer") or meta.get("secondary_creator") or f"NASA ({center})"
-        out.append({
+        return {
             "id": f"nasa:{nasa_id}",
             "source": "NASA",
             "kind": kind,
@@ -473,10 +471,14 @@ def search_nasa(query: str, kind: str, n: int, orientation: str = "any") -> list
             "author": creator,
             "license": "NASA Public Domain (credit NASA)",
             "needs_license_review": False,
-        })
-        if len(out) >= n:
-            break
-    return out
+        }
+
+    candidates = items[: max(n * 2, 10)]
+    if not candidates:
+        return []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(candidates))) as pool:
+        resolved = list(pool.map(_fetch_one, candidates))
+    return [r for r in resolved if r is not None][:n]
 
 
 def _pick_nasa_asset(urls: list[str], kind: str) -> str | None:
@@ -493,7 +495,7 @@ def _pick_nasa_asset(urls: list[str], kind: str) -> str | None:
 
 
 def search_archive(query: str, kind: str, n: int, orientation: str = "any") -> list[dict[str, Any]]:
-    """Zero-key Public Domain & Creative Commons search on Internet Archive (video, photo, audio)."""
+    """Zero-key Public Domain & Creative Commons search on Internet Archive (parallel metadata fetch)."""
     mediatype = {"video": "movies", "photo": "image", "audio": "audio"}[kind]
     q_expr = f'({query}) AND mediatype:{mediatype} AND (licenseurl:*creativecommons* OR licenseurl:*publicdomain*)'
     params = {
@@ -506,24 +508,24 @@ def search_archive(query: str, kind: str, n: int, orientation: str = "any") -> l
     url = f"https://archive.org/advancedsearch.php?{urllib.parse.urlencode(params, doseq=True)}"
     data = http_json(url)
     docs = (data.get("response") or {}).get("docs") or []
-    out: list[dict[str, Any]] = []
-    for doc in docs:
+
+    def _fetch_doc(doc: dict[str, Any]) -> dict[str, Any] | None:
         ident = doc.get("identifier")
         if not ident:
-            continue
+            return None
         try:
             meta = http_json(f"https://archive.org/metadata/{urllib.parse.quote(str(ident))}", timeout=15)
         except Exception:
-            continue
+            return None
         files = meta.get("files") or []
         chosen = _pick_archive_file(files, kind)
         if not chosen:
-            continue
+            return None
         w = int(chosen["width"]) if str(chosen.get("width", "")).isdigit() else None
         h = int(chosen["height"]) if str(chosen.get("height", "")).isdigit() else None
         orient = orientation_of(w, h)
         if orientation != "any" and orient and orient != orientation:
-            continue
+            return None
         fname = chosen["name"]
         file_url = f"https://archive.org/download/{urllib.parse.quote(str(ident))}/{urllib.parse.quote(fname)}"
         dur = None
@@ -536,7 +538,7 @@ def search_archive(query: str, kind: str, n: int, orientation: str = "any") -> l
         if isinstance(creator, list):
             creator = ", ".join(str(c) for c in creator)
         lic = doc.get("licenseurl") or "Internet Archive Open License"
-        out.append({
+        return {
             "id": f"archive:{ident}",
             "source": "Internet Archive",
             "kind": kind,
@@ -551,10 +553,14 @@ def search_archive(query: str, kind: str, n: int, orientation: str = "any") -> l
             "author": creator or "Internet Archive contributor",
             "license": str(lic),
             "needs_license_review": False,
-        })
-        if len(out) >= n:
-            break
-    return out
+        }
+
+    candidates = docs[: max(n * 2, 12)]
+    if not candidates:
+        return []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(candidates))) as pool:
+        resolved = list(pool.map(_fetch_doc, candidates))
+    return [r for r in resolved if r is not None][:n]
 
 
 def _pick_archive_file(files: list[dict[str, Any]], kind: str) -> dict[str, Any] | None:

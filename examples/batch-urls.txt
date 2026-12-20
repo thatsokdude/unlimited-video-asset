@@ -1,0 +1,7 @@
+# Unlimited Video Asset — Batch URL Download List
+# Pass to: uva yt batch @examples/batch-urls.txt --out-dir broll/ --workers 4 --compat editor --skip-sponsors
+# Lines starting with '#' and blank lines are ignored.
+
+https://www.youtube.com/watch?v=iufG3-wrFHA
+# https://www.instagram.com/p/REPLACE_WITH_CODE/
+# https://www.tiktok.com/@creator/video/REPLACE_WITH_ID

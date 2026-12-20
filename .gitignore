@@ -7,7 +7,8 @@ venv/
 .DS_Store
 Thumbs.db
 broll/
-assets/
+assets/*
+!assets/banner.svg
 qc/
 *.tmp.mp4
 *.part

@@ -26,10 +26,10 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from _common import USER_AGENT, cache_dir
+from _common import USER_AGENT, cache_dir, detect_hw_h264_encoder
 
 REQUIRED_FILTERS = ("overlay", "scale", "crop", "zoompan", "fade", "gblur", "amix", "silencedetect")
-OPTIONAL_FILTERS = ("drawtext", "afade", "aformat", "eq", "colorbalance", "hue", "adelay")
+OPTIONAL_FILTERS = ("drawtext", "afade", "aformat", "eq", "colorbalance", "hue", "adelay", "loudnorm", "vignette", "drawbox", "hflip")
 STOCK_KEYS = {
     "pexels": "PEXELS_API_KEY",
     "pixabay": "PIXABAY_API_KEY",
@@ -101,12 +101,16 @@ def run_checkup(check_network: bool = False) -> dict[str, Any]:
     ffmpeg_ver = _cmd_version("ffmpeg", "-version")
     ffprobe_ver = _cmd_version("ffprobe", "-version")
     ytdlp_ver = _cmd_version("yt-dlp", "--version")
+    aria2_ver = _cmd_version("aria2c", "--version")
     present_filters = _list_ffmpeg_filters()
     filters = {f: (f in present_filters) for f in REQUIRED_FILTERS}
     opt_filters = {f: (f in present_filters) for f in OPTIONAL_FILTERS}
     cache_ok, cache_info = _check_cache_writable()
     mcp_ready = (SCRIPT_DIR / "mcp_server.py").is_file()
     uva_ready = (SCRIPT_DIR / "uva.py").is_file()
+    studio_html = SCRIPT_DIR.parent / "studio" / "index.html"
+    studio_ready = studio_html.is_file() and (SCRIPT_DIR / "studio.py").is_file()
+    hw_enc, _ = detect_hw_h264_encoder()
 
     api_sources = {name: bool(os.environ.get(env)) for name, env in STOCK_KEYS.items()}
     keyless_sources = ["wikimedia", "nasa", "archive", "artic", "cleveland"]
@@ -123,8 +127,8 @@ def run_checkup(check_network: bool = False) -> dict[str, Any]:
         )
     if ffmpeg_ver and not opt_filters["drawtext"]:
         hints.append("Optional filter `drawtext` unavailable; cutaway credit burn-in will be skipped gracefully.")
-    if uva_ready:
-        hints.append("Use unified CLI: `python3 scripts/uva.py --help` (or `uva --help` after `pip install .`).")
+    if studio_ready:
+        hints.append("Launch Local Web Studio UI: `uva studio` (or `python3 scripts/studio.py`).")
 
     missing_filters = [k for k, v in filters.items() if not v]
     if ffmpeg_ver and missing_filters:
@@ -132,17 +136,20 @@ def run_checkup(check_network: bool = False) -> dict[str, Any]:
 
     report: dict[str, Any] = {
         "ok": bool(ffmpeg_ver and ffprobe_ver and cache_ok),
-        "version": "2.1.0",
+        "version": "3.0.0",
         "python": sys.version.split()[0],
         "binaries": {
             "ffmpeg": {"installed": bool(ffmpeg_ver), "version": ffmpeg_ver},
             "ffprobe": {"installed": bool(ffprobe_ver), "version": ffprobe_ver},
             "yt-dlp": {"installed": bool(ytdlp_ver), "version": ytdlp_ver},
+            "aria2c": {"installed": bool(aria2_ver), "version": aria2_ver},
         },
+        "hw_encoder": hw_enc,
         "ffmpeg_filters": filters,
         "optional_filters": opt_filters,
-        "mcp_server": {"ready": mcp_ready, "path": str(SCRIPT_DIR / "mcp_server.py")},
+        "mcp_server": {"ready": mcp_ready, "tools": 20, "path": str(SCRIPT_DIR / "mcp_server.py")},
         "unified_cli": {"ready": uva_ready, "path": str(SCRIPT_DIR / "uva.py")},
+        "studio": {"ready": studio_ready, "path": str(studio_html)},
         "sources": {
             "zero_key_ready": keyless_sources,
             "stock_api_keys_configured": api_sources,
@@ -174,7 +181,9 @@ def print_human(report: dict[str, Any]) -> None:
     opt_miss = [k for k, v in report["optional_filters"].items() if not v]
     opt_summary = f"{len(opt_ready)}/{len(report['optional_filters'])} ready" + (f" (missing: {', '.join(opt_miss)})" if opt_miss else "")
     print(f"[{badge(not opt_miss)}] Optional: {opt_summary}")
-    print(f"[{badge(report['mcp_server']['ready'])}] MCP:      {report['mcp_server']['path']}")
+    print(f"[OK  ] Encoder:  {report['hw_encoder']}")
+    print(f"[{badge(report['mcp_server']['ready'])}] MCP:      {report['mcp_server']['path']} ({report['mcp_server']['tools']} tools)")
+    print(f"[{badge(report['studio']['ready'])}] Studio:   {report['studio']['path']}")
     print(f"[{badge(report['cache']['writable'])}] Cache:    {report['cache']['path']}")
 
     print("\nAsset Sources:")

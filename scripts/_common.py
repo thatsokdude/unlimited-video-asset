@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import subprocess
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -14,9 +15,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-USER_AGENT = "unlimited-video-asset/2.1"
+USER_AGENT = "unlimited-video-asset/3.0"
 RETRYABLE_STATUS_CODES = {429, 500, 502, 503, 504}
 DEFAULT_MAX_RETRIES = 3
+_SOURCES_LOCK = threading.Lock()
+_HW_ENCODER_CACHE: tuple[str, list[str]] | None = None
 
 
 def cache_dir() -> Path:
@@ -316,62 +319,63 @@ def orientation_of(width: int | None, height: int | None) -> str | None:
 
 
 def record_source(out_dir: Path, entry: dict[str, Any]) -> None:
-    """Append deduplicated provenance to SOURCES.md and SOURCES.json."""
+    """Thread-safely append deduplicated provenance to SOURCES.md and SOURCES.json."""
     out_dir = Path(out_dir).resolve()
-    out_dir.mkdir(parents=True, exist_ok=True)
-    json_path = out_dir / "SOURCES.json"
-    md_path = out_dir / "SOURCES.md"
+    with _SOURCES_LOCK:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        json_path = out_dir / "SOURCES.json"
+        md_path = out_dir / "SOURCES.md"
 
-    existing: list[dict[str, Any]] = []
-    if json_path.exists():
-        try:
-            loaded = json.loads(json_path.read_text(encoding="utf-8"))
-            if isinstance(loaded, list):
-                existing = loaded
-        except (OSError, json.JSONDecodeError):
-            existing = []
+        existing: list[dict[str, Any]] = []
+        if json_path.exists():
+            try:
+                loaded = json.loads(json_path.read_text(encoding="utf-8"))
+                if isinstance(loaded, list):
+                    existing = loaded
+            except (OSError, json.JSONDecodeError):
+                existing = []
 
-    record = {
-        "file": entry.get("file", ""),
-        "id": entry.get("id", ""),
-        "source": entry.get("source", "unknown"),
-        "title": entry.get("title", ""),
-        "author": entry.get("author") or "Unknown",
-        "page": entry.get("page", ""),
-        "license": entry.get("license") or "Unspecified — verify usage rights",
-        "needs_license_review": bool(entry.get("needs_license_review", False)),
-        "clip_range": entry.get("clip_range"),
-        "downloaded_at": entry.get("downloaded_at") or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-    }
+        record = {
+            "file": entry.get("file", ""),
+            "id": entry.get("id", ""),
+            "source": entry.get("source", "unknown"),
+            "title": entry.get("title", ""),
+            "author": entry.get("author") or "Unknown",
+            "page": entry.get("page", ""),
+            "license": entry.get("license") or "Unspecified — verify usage rights",
+            "needs_license_review": bool(entry.get("needs_license_review", False)),
+            "clip_range": entry.get("clip_range"),
+            "downloaded_at": entry.get("downloaded_at") or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        }
 
-    key = (record["file"], record["id"])
-    replaced = False
-    for idx, item in enumerate(existing):
-        if (item.get("file"), item.get("id")) == key:
-            existing[idx] = record
-            replaced = True
-            break
-    if not replaced:
-        existing.append(record)
+        key = (record["file"], record["id"])
+        replaced = False
+        for idx, item in enumerate(existing):
+            if (item.get("file"), item.get("id")) == key:
+                existing[idx] = record
+                replaced = True
+                break
+        if not replaced:
+            existing.append(record)
 
-    json_path.write_text(json.dumps(existing, indent=2) + "\n", encoding="utf-8")
+        json_path.write_text(json.dumps(existing, indent=2) + "\n", encoding="utf-8")
 
-    lines = [
-        "# Asset Sources & Attribution",
-        "",
-        "Automatically tracked by Unlimited Video Asset. Review licenses before publishing.",
-        "",
-    ]
-    for item in existing:
-        flag = " **[REVIEW LICENSE]**" if item.get("needs_license_review") else ""
-        clip = f" [clip {item['clip_range']}]" if item.get("clip_range") else ""
-        title = f" \"{item['title']}\"" if item.get("title") else ""
-        page = f", {item['page']}" if item.get("page") else ""
-        lines.append(
-            f"- `{item['file']}`{clip}:{title} by {item['author']} via {item['source']}{page} "
-            f"({item['license']}){flag}"
-        )
-    md_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        lines = [
+            "# Asset Sources & Attribution",
+            "",
+            "Automatically tracked by Unlimited Video Asset. Review licenses before publishing.",
+            "",
+        ]
+        for item in existing:
+            flag = " **[REVIEW LICENSE]**" if item.get("needs_license_review") else ""
+            clip = f" [clip {item['clip_range']}]" if item.get("clip_range") else ""
+            title = f" \"{item['title']}\"" if item.get("title") else ""
+            page = f", {item['page']}" if item.get("page") else ""
+            lines.append(
+                f"- `{item['file']}`{clip}:{title} by {item['author']} via {item['source']}{page} "
+                f"({item['license']}){flag}"
+            )
+        md_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def format_credits(sources_dir: Path, fmt: str = "youtube") -> str:
@@ -486,3 +490,70 @@ def probe_media_summary(path: Path) -> dict[str, Any]:
     except Exception:
         pass
     return summary
+
+
+def seconds_to_smpte(seconds: float, fps: float = 30.0) -> str:
+    """Format seconds as non-drop-frame SMPTE timecode HH:MM:SS:FF."""
+    rate = max(1, int(round(fps or 30.0)))
+    total_frames = max(0, int(round(max(0.0, seconds) * rate)))
+    ff = total_frames % rate
+    total_secs = total_frames // rate
+    ss = total_secs % 60
+    total_mins = total_secs // 60
+    mm = total_mins % 60
+    hh = total_mins // 60
+    return f"{hh:02d}:{mm:02d}:{ss:02d}:{ff:02d}"
+
+
+def detect_hw_h264_encoder() -> tuple[str, list[str]]:
+    """Probe and test-encode a working hardware H.264 encoder, falling back cleanly to libx264."""
+    global _HW_ENCODER_CACHE
+    if _HW_ENCODER_CACHE is not None:
+        return _HW_ENCODER_CACHE
+
+    ffmpeg_bin = shutil.which("ffmpeg")
+    if not ffmpeg_bin:
+        _HW_ENCODER_CACHE = ("libx264", [])
+        return _HW_ENCODER_CACHE
+
+    try:
+        listing = subprocess.check_output(
+            [ffmpeg_bin, "-hide_banner", "-encoders"],
+            stderr=subprocess.STDOUT,
+            text=True,
+            timeout=10,
+        )
+    except Exception:
+        _HW_ENCODER_CACHE = ("libx264", [])
+        return _HW_ENCODER_CACHE
+
+    candidates = [
+        ("h264_videotoolbox", ["-b:v", "6M"]),
+        ("h264_nvenc", ["-preset", "p4", "-cq", "20"]),
+        ("h264_qsv", ["-global_quality", "20"]),
+        ("h264_vaapi", ["-qp", "20"]),
+    ]
+    for enc, extra in candidates:
+        if f" {enc} " not in listing:
+            continue
+        # Run a tiny real 0.1s null encode so missing GPUs/drivers never break assembly
+        try:
+            proc = subprocess.run(
+                [
+                    ffmpeg_bin, "-nostdin", "-v", "error",
+                    "-f", "lavfi", "-i", "color=black:size=128x128:rate=15",
+                    "-t", "0.1", "-c:v", enc, "-pix_fmt", "yuv420p",
+                    "-f", "null", "-",
+                ],
+                capture_output=True,
+                timeout=8,
+                check=False,
+            )
+            if proc.returncode == 0:
+                _HW_ENCODER_CACHE = (enc, extra)
+                return _HW_ENCODER_CACHE
+        except Exception:
+            continue
+
+    _HW_ENCODER_CACHE = ("libx264", [])
+    return _HW_ENCODER_CACHE

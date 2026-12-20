@@ -1,121 +1,158 @@
-# Unlimited Video Asset (v2.1)
+<p align="center">
+  <img src="assets/banner.svg" alt="Unlimited Video Asset v3.0 — AAA Studio Edition" width="100%">
+</p>
 
-> **Download videos from YouTube, Instagram, TikTok & 1,000+ sites (with chapters, SponsorBlock, transcripts, carousels & 9:16 reframing) — search 10 free internet asset sources (5 with zero API keys!) — analyze video pacing — and assemble pro-grade cutaways over your original audio.**
+<p align="center">
+  <a href="https://github.com/thatsokdude/unlimited-video-asset/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/thatsokdude/unlimited-video-asset/ci.yml?branch=main&label=CI&style=flat-square" alt="CI Status"></a>
+  <img src="https://img.shields.io/badge/License-MIT-34d399?style=flat-square" alt="MIT License">
+  <img src="https://img.shields.io/badge/Python-3.9%2B%20(Zero%20Deps)-22d3ee?style=flat-square" alt="Python Zero Deps">
+  <img src="https://img.shields.io/badge/Free%20Sources-10%20(5%20Zero--Key)-f59e0b?style=flat-square" alt="10 Sources">
+  <img src="https://img.shields.io/badge/MCP%20Tools-20-a78bfa?style=flat-square" alt="20 MCP Tools">
+  <img src="https://img.shields.io/badge/NLE%20Export-FCPXML%20%7C%20XMEML%20%7C%20EDL-fb7185?style=flat-square" alt="NLE Export">
+</p>
 
-An open-source, **zero-Python-dependency** AI Agent Skill (`SKILL.md` / `AGENTS.md`), **Unified CLI (`uva`)**, and **MCP stdio server (`uva-mcp`, 16 typed tools)** built for **Claude Code**, **Claude Desktop**, **Antigravity / Gemini**, **Cursor**, **OpenAI Codex**, **Windsurf**, **Cline**, **Roo Code**, **OpenCode**, **GitHub Copilot**, **Zed**, **Continue**, and **OpenClaw**.
-
----
-
-## What Makes v2.1 Better?
-
-| Capability | Basic B-Roll / Downloader Skills | **Unlimited Video Asset v2.1** |
-|---|---|---|
-| **YouTube Super-Downloader** | Raw URL dump | **H.264/AAC `--compat editor` default, `--chapter`, `--split-chapters`, `--skip-sponsors` (SponsorBlock), `formats` inspector, `transcript --find`, `--sort date`, `--duration short\|medium\|long`, playlists & `@urls.txt` batch** |
-| **Instagram & TikTok** | Often broken/incompatible | **Instagram carousel auto-download (all slides) + TikTok watermark-free H.264 MP4 preference + `--cookies` / `--cookies-from-browser` + actionable error hints** |
-| **Social Reframing** | None | **Built-in `--reframe 9:16\|16:9\|1:1` (`contain` blurred-BG or `cover` crop) on downloads AND standalone `uva reframe`** |
-| **10 Free Internet Asset Sources** | 2–3 keyed APIs | **5 zero-key (`wikimedia`, `nasa`, `archive` [video+photo+audio], `artic` CC0, `cleveland` CC0) + 5 optional keyed (`pexels`, `pixabay`, `unsplash`, `freesound`, `giphy`)** |
-| **Direct URL & Batch Fetching** | None | **`uva fetch-url` (with HTML webpage rejection + content-type detection) + `uva batch-get` (parallel, thread-safe attribution)** |
-| **AI Agent Compatibility** | Single skill | **10 skill agents + zero-dep MCP stdio server (16 typed tools) + `AGENTS.md` + `uva` CLI + Linux/macOS/Windows installers** |
-| **Creative Editing & QC** | Full-frame crop only | **Ken Burns photos, PiP, split-screen, blurred-BG `contain`, color `grade`, `credit` burn-in, looped `music` bed, audio ducking, rotated mobile video fix, `--auto-even`, `--qc-dir` sheets & `uva credits`** |
+<p align="center">
+  <strong>One open-source creative engine for Video Editors, Motion Designers, YouTubers &amp; AI Agents.</strong><br>
+  Search 10 free asset libraries · Download YouTube / Instagram / TikTok / direct URLs · Reframe to 9:16 · Generate ProRes proxies &amp; moodboards · Export straight to Premiere Pro, DaVinci Resolve, Final Cut Pro &amp; After Effects.
+</p>
 
 ---
 
-## Quick Install
+## Built for Every Creator Workflow
 
-### One-Line Installer (macOS / Linux)
+| Persona | What You Get Out of the Box |
+|---|---|
+| **Video Editors** | Editable **Premiere Pro / AE (`XMEML v4`)**, **Final Cut Pro / DaVinci Resolve (`FCPXML v1.10`)**, **CMX 3600 `EDL`**, and **CSV Markers** — plus parallel **ProRes 422 Proxy** &amp; **720p H.264** proxy generation and EBU R128 **`-14 LUFS`** loudness normalization. |
+| **Motion Designers** | Extract reference frames &amp; textures (`uva frames`), build visual moodboards (`uva moodboard`), blend alpha overlays (`opacity`), add `vignette`, `mirror`, cinema **`letterbox` (`2.39:1`)**, Ken Burns camera moves, and color grading presets. |
+| **YouTubers &amp; Short-Form** | Smart `uva download` for **YouTube** (`--chapter`, `--skip-sponsors`, `formats`, `transcript --find`), **Instagram** (auto carousels), **TikTok** (H.264 MP4), **`--reframe 9:16`**, beat detection (`uva beats`), and copy-paste YouTube credits (`uva credits`). |
+| **AI Agent Builders** | Zero-dependency **MCP stdio server (`uva-mcp`, 20 typed tools)**, `SKILL.md` for **10 AI coding agents**, `AGENTS.md`, `.claude-plugin/plugin.json`, and a **dark-cinema Local Web Studio UI (`uva studio`)**. |
+
+---
+
+## Quick Start (60 Seconds)
+
+### Option 1 — Launch the Local Web Studio UI (`uva studio`)
+```bash
+git clone https://github.com/thatsokdude/unlimited-video-asset.git
+cd unlimited-video-asset
+python3 scripts/uva.py studio
+```
+Opens a dark-cinema browser studio at `http://127.0.0.1:8787` with **Asset Explorer (10 sources)**, **Social &amp; YouTube Downloader**, **Library &amp; NLE Timeline Exporter**, and **Doctor &amp; MCP Config**.
+
+### Option 2 — One-Line AI Agent Skill Install (macOS / Linux)
 ```bash
 curl -fsSL https://raw.githubusercontent.com/thatsokdude/unlimited-video-asset/main/install.sh | bash
 ```
-
-### Target Specific Agents / Print MCP Config / Uninstall
+Or install for a specific agent:
 ```bash
 ./install.sh --agent claude        # claude | antigravity | cursor | codex | windsurf | cline | roo | opencode | copilot | openclaw | all
-./install.sh --print-mcp-config    # Ready-to-paste MCP server JSON config
-./install.sh --agent claude --uninstall
+./install.sh --print-mcp-config    # Ready-to-paste MCP config (20 tools)
 ```
-
-### Windows (PowerShell)
+Windows (PowerShell):
 ```powershell
 .\install.ps1 -Agent all
-.\install.ps1 -PrintMcpConfig
 ```
 
-### Python Package / Global CLI (Zero Python Dependencies)
+### Option 3 — Global CLI &amp; MCP Server (`pip`, Zero Python Dependencies)
 ```bash
 pip install git+https://github.com/thatsokdude/unlimited-video-asset.git
 uva doctor --network
+uva-studio
 uva-mcp
 ```
 
-See [references/agent-integrations.md](references/agent-integrations.md) for copy-pasteable configs for Claude Desktop, Cursor MCP, Windsurf MCP, VS Code Copilot, Zed, and Continue.
+---
+
+## Why Creators Choose Unlimited Video Asset
+
+| Feature | Paid Stock / Downloader Stacks (\$30–\$80/mo) | **Unlimited Video Asset v3.0 (Free, MIT)** |
+|---|---|---|
+| **Zero-Key Asset Archives** | None | **5 built-in** (Wikimedia, NASA, Internet Archive [V/P/A], ArtIC CC0, Cleveland CC0) |
+| **Optional Free APIs** | Paid tiers | **5 more** (Pexels, Pixabay, Unsplash, Freesound SFX, Giphy) |
+| **Social &amp; YouTube Speed** | Single-threaded, ad-filled sites | **`-N 8` concurrent fragments, optional `aria2c`, `--fast` single-pass, parallel `batch --workers N`** |
+| **Editable NLE Timelines** | Flat MP4 only | **`FCPXML v1.10`, Premiere `XMEML v4`, `EDL`, Markers CSV &amp; Chapters TXT** |
+| **Motion &amp; Audio Suite** | Separate apps | **ProRes Proxy, Moodboards, Frame Extractor, Beat Detector, `-14 LUFS` Loudnorm** |
+| **Preview Speed** | Slow full renders | **`--draft` ultrafast 720p + auto GPU encoder probe (`VideoToolbox`/`NVENC`/`QSV`/`VAAPI`)** |
+| **Local Studio UI + MCP** | Cloud lock-in | **Localhost Web Studio UI + 20-tool zero-dep MCP Server** |
 
 ---
 
-## Prerequisites & Optional API Keys
+## Unified CLI Cheat Sheet (`uva`)
 
-- **Python 3.9+** (standard library only — zero `pip` runtime dependencies)
-- **`ffmpeg` & `ffprobe`** (`brew install ffmpeg` / `sudo apt-get install ffmpeg`)
-- **`yt-dlp`** (`pip install -U yt-dlp` — recommended for YouTube, Instagram, TikTok & 1,000+ sites)
-
-All **5 zero-key archives** work immediately with zero setup. Export any optional free API keys to expand to all **10 sources**:
-
+### Social &amp; Universal Downloading
 ```bash
-export PEXELS_API_KEY="your-key"
-export PIXABAY_API_KEY="your-key"
-export UNSPLASH_ACCESS_KEY="your-key"
-export FREESOUND_API_KEY="your-key"   # SFX, foley & ambient audio
-export GIPHY_API_KEY="your-key"       # MP4 reaction clips & loops
-```
-
----
-
-## Unified CLI Cheat Sheet (`uva` or `python3 scripts/uva.py`)
-
-### Social Media & Universal Downloading
-```bash
-# Smart router: YouTube / Instagram / TikTok / X / Reddit / Vimeo / direct media URL
+# Smart router: YouTube, Shorts, playlists, Instagram carousels, TikTok, X, Reddit, Vimeo, or direct media URL
 uva download ytdlp:iufG3-wrFHA --chapter 2 --skip-sponsors --reframe 9:16 --out-dir broll/ --json
 uva download "https://www.instagram.com/p/CODE/" --out-dir broll/
 uva download "https://www.tiktok.com/@user/video/123" --out-dir broll/
-uva download "https://example.com/clip.mp4" --out-dir broll/
+uva download "https://example.com/footage.mp4" --out-dir broll/
 
-# YouTube search, formats, transcripts & resilient batch downloading
-uva yt search "earth from space nasa" --cc-only --sort date --duration short --n 5
+# Speed-boosted batch download + transcript keyword finder + format inspector
 uva yt formats ytdlp:iufG3-wrFHA
 uva yt transcript ytdlp:iufG3-wrFHA --find orbit --json
-uva yt batch @urls.txt --out-dir broll/ --compat editor --skip-sponsors --json
-
-# Reframe any local video for Reels/Shorts/TikTok (9:16), YouTube (16:9), or Square (1:1)
-uva reframe input.mp4 --out vertical.mp4 --aspect 9:16 --fit contain
+uva yt batch @examples/batch-urls.txt --out-dir broll/ --workers 4 --concurrent-fragments 8 --skip-sponsors --json
 ```
 
-### 10-Source Free Internet Assets
+### 10-Source Free Internet Assets (Parallel Metadata Engine)
 ```bash
 uva sources
 uva search "ocean waves" --type video --orientation landscape --n 6 --pretty
 uva search "vintage ocean" --type photo --source artic,cleveland,archive --n 4 --pretty
 uva search "rain ambience" --type audio --n 5 --pretty
-uva preview wikimedia:65753450 --out work/thumb.jpg
-uva batch-get nasa:NHQ_001 wikimedia:65753450 --out-dir broll/ --json
-uva fetch-url "https://example.com/photo.jpg" --out-dir broll/ --license "CC0"
+uva batch-get nasa:NHQ_001 wikimedia:65753450 artic:889 --out-dir broll/ --json
+uva fetch-url "https://example.com/asset.mp4" --out-dir broll/ --license "CC0"
 ```
 
-### Analyze, Assemble, QC & Export Credits
+### Motion-Graphics, Audio &amp; NLE Timeline Pipeline
 ```bash
-uva doctor --network
-uva analyze input.mp4 --pacing medium --contact-sheet work/storyboard.jpg --emit-manifest work/edit.json --json
-uva assemble work/edit.json --out output/final.mp4 --dry-run
-uva assemble work/edit.json --out output/final.mp4 --auto-even --qc-dir work/qc/
+# Fast preview render + GPU acceleration + EBU R128 loudness normalization
+uva assemble examples/youtube-documentary.json --out draft.mp4 --draft --hwaccel auto
+uva assemble examples/youtube-documentary.json --out final.mp4 --normalize-audio --qc-dir qc/
+
+# Export editable timeline to Premiere Pro / DaVinci Resolve / Final Cut Pro / After Effects
+uva export examples/youtube-documentary.json --format all --out nle_export/
+
+# Pro creator utilities
+uva proxy broll/ --out-dir proxies/ --codec prores --workers 4
+uva frames input.mp4 --out-dir refs/ --every 2.0 --max-frames 16
+uva moodboard broll/ --out work/moodboard.jpg --cols 4
+uva loudnorm final.mp4 --out final_yt.mp4 --target -14
+uva beats music.mp3 --json
 uva credits broll/ --format youtube
-uva mcp
 ```
 
 ---
 
-## Testing & Verification
+## Optional Free API Keys
+
+All 5 zero-key archives work immediately. Export any free key below to activate all 10 sources:
+
+```bash
+export PEXELS_API_KEY="..."
+export PIXABAY_API_KEY="..."
+export UNSPLASH_ACCESS_KEY="..."
+export FREESOUND_API_KEY="..."   # SFX, foley & ambient audio
+export GIPHY_API_KEY="..."       # MP4 reaction clips & loops
+```
+
+---
+
+## Documentation &amp; Examples
+
+- [SKILL.md](SKILL.md) — AI Agent Skill instructions
+- [AGENTS.md](AGENTS.md) — Codex / Devin / Amp / Goose instructions
+- [references/agent-integrations.md](references/agent-integrations.md) — 10 skill agents + 7 MCP client configs
+- [references/manifest-schema.md](references/manifest-schema.md) — Full cutaway manifest schema (`grade`, `letterbox`, `opacity`, `vignette`, `mirror`, `music`, etc.)
+- [references/sources-and-licensing.md](references/sources-and-licensing.md) — All 10 sources &amp; licensing guide
+- [examples/](examples/) — Ready-to-use documentary, vertical 9:16 Reel, and batch URL templates
+- [CHANGELOG.md](CHANGELOG.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [LICENSE](LICENSE)
+
+---
+
+## Testing
 
 ```bash
 python3 -m pytest -v
 ```
 
-Released under the [MIT License](LICENSE). Always inspect `SOURCES.md` / `uva credits broll/` and comply with creator licenses and platform terms before commercial publishing.
+Released under the [MIT License](LICENSE). Always verify licenses via `SOURCES.md` / `uva credits broll/` before commercial publication.
