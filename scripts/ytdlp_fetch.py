@@ -1,20 +1,24 @@
 #!/usr/bin/env python3
-"""Universal web video, audio, clip-section, and subtitle fetcher powered by yt-dlp.
+"""Universal web video, audio, clip-section, subtitle, and transcript fetcher powered by yt-dlp.
 
 Examples:
   ytdlp_fetch.py search "vintage computer lab 1980s" --cc-only --n 6 --json
-  ytdlp_fetch.py info "https://www.youtube.com/watch?v=VIDEO_ID" --json
+  ytdlp_fetch.py info ytdlp:iufG3-wrFHA --json
+  ytdlp_fetch.py transcript ytdlp:iufG3-wrFHA --find earth --json
   ytdlp_fetch.py get "https://www.youtube.com/watch?v=VIDEO_ID" --start 00:01:10 --end 00:01:16 --out-dir broll/
-  ytdlp_fetch.py get "https://www.youtube.com/watch?v=VIDEO_ID" --audio-only --start 5 --end 20 --out-dir broll/
-  ytdlp_fetch.py subs "https://www.youtube.com/watch?v=VIDEO_ID" --out-dir work/
+  ytdlp_fetch.py get ytdlp:VIDEO_ID --audio-only --start 5 --end 20 --out-dir broll/
+  ytdlp_fetch.py subs ytdlp:VIDEO_ID --out-dir work/
 """
 from __future__ import annotations
 
 import argparse
+import html
 import json
+import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import urllib.parse
 from pathlib import Path
 from typing import Any
@@ -23,9 +27,10 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from _common import format_timestamp, parse_timestamp, record_source, safe_slug
+from _common import format_short_timestamp, format_timestamp, parse_timestamp, record_source, safe_slug
 
 CC_YOUTUBE_SP = "EgIwAQ%253D%253D"
+SIDECAR_EXTS = {".part", ".ytdl", ".srt", ".vtt", ".json", ".md", ".jpg", ".jpeg", ".png", ".webp", ".txt"}
 
 
 def require_ytdlp() -> str:
@@ -36,6 +41,19 @@ def require_ytdlp() -> str:
             "Install it with: pip install -U yt-dlp  (or: brew install yt-dlp)"
         )
     return binary
+
+
+def normalize_url(url_or_id: str) -> str:
+    """Expand shorthand IDs like `ytdlp:VIDEO_ID` to full YouTube URLs."""
+    text = (url_or_id or "").strip()
+    if text.startswith("ytdlp:"):
+        vid = text.split(":", 1)[1].strip()
+        if not vid:
+            raise ValueError("Empty video ID after 'ytdlp:'")
+        if vid.startswith(("http://", "https://")):
+            return vid
+        return f"https://www.youtube.com/watch?v={vid}"
+    return text
 
 
 def is_open_license(license_text: str | None) -> bool:
@@ -124,6 +142,7 @@ def build_download_command(
 
 
 def fetch_info(ytdlp_bin: str, url: str, cookies_from_browser: str | None = None) -> dict[str, Any]:
+    url = normalize_url(url)
     cmd = [ytdlp_bin, "--dump-single-json", "--no-playlist", "--no-warnings"]
     if cookies_from_browser:
         cmd.extend(["--cookies-from-browser", cookies_from_browser])
@@ -157,6 +176,142 @@ def summarize_info(raw: dict[str, Any]) -> dict[str, Any]:
         "subtitles_langs": sorted((raw.get("subtitles") or {}).keys()),
         "auto_captions_langs": sorted((raw.get("automatic_captions") or {}).keys())[:10],
     }
+
+
+def _clean_cue_text(lines: list[str]) -> str:
+    joined = " ".join(ln.strip() for ln in lines if ln.strip())
+    # Strip WebVTT timestamp tags (<00:00:01.200>) and HTML/styling tags (<c>, <i>, etc.)
+    cleaned = re.sub(r"<[^>]+>", "", joined)
+    cleaned = html.unescape(cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    return cleaned
+
+
+def parse_subtitle_cues(text: str) -> list[dict[str, Any]]:
+    """Parse VTT or SRT content into clean, deduplicated timestamped cues."""
+    time_re = re.compile(
+        r"(\d{1,2}:)?(\d{2}):(\d{2})[.,](\d{3})\s*-->\s*(\d{1,2}:)?(\d{2}):(\d{2})[.,](\d{3})"
+    )
+
+    def _to_sec(h: str | None, m: str, s: str, ms: str) -> float:
+        hours = int(h.rstrip(":")) if h else 0
+        return hours * 3600 + int(m) * 60 + int(s) + int(ms) / 1000.0
+
+    raw_blocks = re.split(r"\r?\n\r?\n+", text.strip())
+    cues: list[dict[str, Any]] = []
+    for block in raw_blocks:
+        lines = [ln for ln in block.splitlines() if ln.strip()]
+        if not lines:
+            continue
+        ts_idx = None
+        m = None
+        for idx, ln in enumerate(lines):
+            match = time_re.search(ln)
+            if match:
+                ts_idx = idx
+                m = match
+                break
+        if ts_idx is None or m is None:
+            continue
+        start_s = _to_sec(m.group(1), m.group(2), m.group(3), m.group(4))
+        end_s = _to_sec(m.group(5), m.group(6), m.group(7), m.group(8))
+        cue_text = _clean_cue_text(lines[ts_idx + 1 :])
+        if not cue_text:
+            continue
+
+        # Deduplicate rolling YouTube auto-caption cues
+        if cues:
+            prev = cues[-1]["text"]
+            if cue_text == prev:
+                cues[-1]["end"] = round(end_s, 3)
+                continue
+            if cue_text.startswith(prev):
+                new_part = cue_text[len(prev) :].strip()
+                if not new_part:
+                    cues[-1]["end"] = round(end_s, 3)
+                    continue
+                cue_text = new_part
+            elif prev.endswith(cue_text):
+                cues[-1]["end"] = round(end_s, 3)
+                continue
+
+        cues.append({
+            "start": round(start_s, 3),
+            "end": round(end_s, 3),
+            "timestamp": format_short_timestamp(start_s),
+            "text": cue_text,
+        })
+    return cues
+
+
+def filter_cues(cues: list[dict[str, Any]], keyword: str | None = None, context: int = 1) -> list[dict[str, Any]]:
+    if not keyword:
+        return cues
+    needle = keyword.strip().lower()
+    if not needle:
+        return cues
+    keep: set[int] = set()
+    for i, cue in enumerate(cues):
+        if needle in cue["text"].lower():
+            for j in range(max(0, i - context), min(len(cues), i + context + 1)):
+                keep.add(j)
+    return [cues[i] for i in sorted(keep)]
+
+
+def _locate_downloaded_file(stdout: str, out_dir: Path, stem: str) -> Path:
+    for ln in reversed(stdout.splitlines()):
+        candidate = ln.strip()
+        if not candidate or candidate.upper() == "NA":
+            continue
+        p = Path(candidate).expanduser()
+        if p.is_file():
+            return p.resolve()
+
+    matches = [
+        p.resolve()
+        for p in sorted(out_dir.glob(f"{stem}.*"))
+        if p.is_file() and p.suffix.lower() not in SIDECAR_EXTS
+    ]
+    if not matches:
+        raise RuntimeError("yt-dlp completed but output media file could not be located.")
+    return matches[0]
+
+
+def _fetch_sub_files(
+    ytdlp_bin: str,
+    url: str,
+    out_dir: Path,
+    *,
+    lang: str = "en",
+    fmt: str = "srt",
+    manual_only: bool = False,
+    cookies_from_browser: str | None = None,
+    prefix: str = "%(id)s",
+) -> list[Path]:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    cmd = [
+        ytdlp_bin,
+        "--skip-download",
+        "--no-playlist",
+        "--no-warnings",
+        "--write-subs",
+        "--sub-langs",
+        lang,
+        "--convert-subs",
+        fmt,
+        "-o",
+        str(out_dir / f"{prefix}.%(ext)s"),
+    ]
+    if not manual_only:
+        cmd.append("--write-auto-subs")
+    if cookies_from_browser:
+        cmd.extend(["--cookies-from-browser", cookies_from_browser])
+    cmd.append(url)
+
+    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    if proc.returncode != 0:
+        raise RuntimeError(proc.stderr.strip() or f"yt-dlp subtitle fetch failed for {url}")
+    return sorted(p.resolve() for p in out_dir.glob(f"*.{fmt}") if p.is_file())
 
 
 def cmd_search(args: argparse.Namespace) -> int:
@@ -227,10 +382,10 @@ def cmd_info(args: argparse.Namespace) -> int:
 
 def cmd_get(args: argparse.Namespace) -> int:
     ytdlp_bin = require_ytdlp()
+    url = normalize_url(args.url)
     section, human_range = build_section_arg(args.start, args.end)
 
-    # Probe metadata first for clean filenames and accurate attribution logging
-    meta = summarize_info(fetch_info(ytdlp_bin, args.url, args.cookies_from_browser))
+    meta = summarize_info(fetch_info(ytdlp_bin, url, args.cookies_from_browser))
     out_dir = Path(args.out_dir).expanduser().resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -242,7 +397,7 @@ def cmd_get(args: argparse.Namespace) -> int:
 
     cmd = build_download_command(
         ytdlp_bin,
-        args.url,
+        url,
         template,
         max_height=args.max_height,
         audio_only=args.audio_only,
@@ -254,15 +409,9 @@ def cmd_get(args: argparse.Namespace) -> int:
     )
     proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
     if proc.returncode != 0:
-        raise RuntimeError(proc.stderr.strip() or f"yt-dlp download failed for {args.url}")
+        raise RuntimeError(proc.stderr.strip() or f"yt-dlp download failed for {url}")
 
-    lines = [ln.strip() for ln in proc.stdout.splitlines() if ln.strip()]
-    downloaded = Path(lines[-1]).resolve() if lines else None
-    if not downloaded or not downloaded.exists():
-        matches = sorted(out_dir.glob(f"{stem}.*"))
-        if not matches:
-            raise RuntimeError("yt-dlp completed but output file could not be located.")
-        downloaded = matches[0].resolve()
+    downloaded = _locate_downloaded_file(proc.stdout, out_dir, stem)
 
     record_source(out_dir, {
         "file": downloaded.name,
@@ -270,7 +419,7 @@ def cmd_get(args: argparse.Namespace) -> int:
         "source": f"yt-dlp ({meta['extractor']})",
         "title": meta["title"] or "",
         "author": meta["uploader"],
-        "page": meta["url"] or args.url,
+        "page": meta["url"] or url,
         "license": meta["license"],
         "needs_license_review": not meta["is_open_license"],
         "clip_range": human_range,
@@ -280,7 +429,7 @@ def cmd_get(args: argparse.Namespace) -> int:
         "path": str(downloaded),
         "title": meta["title"],
         "uploader": meta["uploader"],
-        "url": meta["url"],
+        "url": meta["url"] or url,
         "license": meta["license"],
         "needs_license_review": not meta["is_open_license"],
         "clip_range": human_range,
@@ -299,38 +448,76 @@ def cmd_get(args: argparse.Namespace) -> int:
 
 def cmd_subs(args: argparse.Namespace) -> int:
     ytdlp_bin = require_ytdlp()
+    url = normalize_url(args.url)
     out_dir = Path(args.out_dir).expanduser().resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
-    cmd = [
-        ytdlp_bin,
-        "--skip-download",
-        "--no-playlist",
-        "--no-warnings",
-        "--write-subs",
-        "--sub-langs",
-        args.lang,
-        "--convert-subs",
-        args.format,
-        "-o",
-        str(out_dir / "%(id)s.%(ext)s"),
-    ]
-    if not args.manual_only:
-        cmd.append("--write-auto-subs")
-    if args.cookies_from_browser:
-        cmd.extend(["--cookies-from-browser", args.cookies_from_browser])
-    cmd.append(args.url)
 
-    before = set(out_dir.glob(f"*.{args.format}"))
-    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
-    if proc.returncode != 0:
-        raise RuntimeError(proc.stderr.strip() or f"yt-dlp subtitle fetch failed for {args.url}")
-    after = sorted(set(out_dir.glob(f"*.{args.format}")) - before)
-    files = [str(p) for p in after] or [str(p) for p in sorted(out_dir.glob(f"*.{args.format}"))]
+    # Fetch into a clean temp dir first so unrelated existing subtitle files are never returned
+    with tempfile.TemporaryDirectory(prefix="uva-subs-") as tmp:
+        tmp_dir = Path(tmp)
+        fetched = _fetch_sub_files(
+            ytdlp_bin,
+            url,
+            tmp_dir,
+            lang=args.lang,
+            fmt=args.format,
+            manual_only=args.manual_only,
+            cookies_from_browser=args.cookies_from_browser,
+        )
+        copied: list[str] = []
+        for src in fetched:
+            dest = out_dir / src.name
+            shutil.copy2(src, dest)
+            copied.append(str(dest.resolve()))
+
     if args.json:
-        print(json.dumps({"subtitles": files}, indent=2))
+        print(json.dumps({"subtitles": copied}, indent=2))
     else:
-        for f in files:
+        for f in copied:
             print(f)
+    return 0
+
+
+def cmd_transcript(args: argparse.Namespace) -> int:
+    ytdlp_bin = require_ytdlp()
+    url = normalize_url(args.url)
+
+    with tempfile.TemporaryDirectory(prefix="uva-transcript-") as tmp:
+        tmp_dir = Path(tmp)
+        sub_files = _fetch_sub_files(
+            ytdlp_bin,
+            url,
+            tmp_dir,
+            lang=args.lang,
+            fmt="vtt",
+            manual_only=args.manual_only,
+            cookies_from_browser=args.cookies_from_browser,
+        )
+        if not sub_files:
+            sub_files = _fetch_sub_files(
+                ytdlp_bin,
+                url,
+                tmp_dir,
+                lang=args.lang,
+                fmt="srt",
+                manual_only=args.manual_only,
+                cookies_from_browser=args.cookies_from_browser,
+            )
+        cues: list[dict[str, Any]] = []
+        if sub_files:
+            cues = parse_subtitle_cues(sub_files[0].read_text(encoding="utf-8", errors="replace"))
+
+    matched = filter_cues(cues, keyword=args.find, context=args.context)
+    limited = matched[: max(1, args.max_lines)]
+
+    if args.json:
+        print(json.dumps(limited, indent=2))
+    else:
+        if not limited:
+            print("No matching transcript cues found.")
+            return 0
+        for c in limited:
+            print(f"[{c['timestamp']}] {c['text']}")
     return 0
 
 
@@ -348,12 +535,12 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--json", action="store_true")
 
     i = sub.add_parser("info", help="Inspect video metadata, license, resolution, and chapters")
-    i.add_argument("url")
+    i.add_argument("url", help="Video URL or shorthand ytdlp:VIDEO_ID")
     i.add_argument("--cookies-from-browser", default=None)
     i.add_argument("--json", action="store_true")
 
     g = sub.add_parser("get", help="Download a video, audio track, or exact --start/--end clip section")
-    g.add_argument("url")
+    g.add_argument("url", help="Video URL or shorthand ytdlp:VIDEO_ID")
     g.add_argument("--out-dir", required=True)
     g.add_argument("--start", default=None, help="Clip start timestamp (seconds or HH:MM:SS)")
     g.add_argument("--end", default=None, help="Clip end timestamp (seconds or HH:MM:SS)")
@@ -366,14 +553,24 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--cookies-from-browser", default=None)
     g.add_argument("--json", action="store_true")
 
-    sb = sub.add_parser("subs", help="Download subtitles/transcript to pinpoint clip timestamps")
-    sb.add_argument("url")
+    sb = sub.add_parser("subs", help="Download subtitles/transcript files to a folder")
+    sb.add_argument("url", help="Video URL or shorthand ytdlp:VIDEO_ID")
     sb.add_argument("--out-dir", required=True)
     sb.add_argument("--lang", default="en")
     sb.add_argument("--format", default="srt", choices=["srt", "vtt"])
     sb.add_argument("--manual-only", action="store_true", help="Skip auto-generated captions")
     sb.add_argument("--cookies-from-browser", default=None)
     sb.add_argument("--json", action="store_true")
+
+    tr = sub.add_parser("transcript", help="Print a clean timestamped transcript (with optional --find filter)")
+    tr.add_argument("url", help="Video URL or shorthand ytdlp:VIDEO_ID")
+    tr.add_argument("--lang", default="en")
+    tr.add_argument("--find", default=None, help="Case-insensitive keyword filter")
+    tr.add_argument("--context", type=int, default=1, help="Context cues around each --find match")
+    tr.add_argument("--max-lines", type=int, default=200)
+    tr.add_argument("--manual-only", action="store_true", help="Skip auto-generated captions")
+    tr.add_argument("--cookies-from-browser", default=None)
+    tr.add_argument("--json", action="store_true")
     return p
 
 
@@ -389,6 +586,8 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_get(args)
         if args.cmd == "subs":
             return cmd_subs(args)
+        if args.cmd == "transcript":
+            return cmd_transcript(args)
         parser.error("Unknown command")
     except Exception as exc:
         print(f"Error: {exc}", file=sys.stderr)

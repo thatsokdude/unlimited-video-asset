@@ -5,13 +5,16 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-USER_AGENT = "unlimited-video-asset/1.0 (+https://github.com/thatsokdude/unlimited-video-asset)"
+USER_AGENT = "unlimited-video-asset/2.0 (+https://github.com/thatsokdude/unlimited-video-asset)"
+RETRYABLE_STATUS_CODES = {429, 500, 502, 503, 504}
+DEFAULT_MAX_RETRIES = 3
 
 
 def cache_dir() -> Path:
@@ -23,50 +26,111 @@ def cache_dir() -> Path:
     return (base / "unlimited-video-asset").resolve()
 
 
-def http_json(url: str, headers: dict[str, str] | None = None, timeout: int = 30) -> Any:
+def _retry_delay(attempt: int, retry_after: str | None = None) -> float:
+    if retry_after:
+        try:
+            val = float(retry_after.strip())
+            if val >= 0:
+                return min(val, 5.0)
+        except ValueError:
+            pass
+    return min(0.5 * (2 ** attempt), 5.0)
+
+
+def http_json(
+    url: str,
+    headers: dict[str, str] | None = None,
+    timeout: int = 30,
+    max_retries: int = DEFAULT_MAX_RETRIES,
+) -> Any:
     req_headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
     if headers:
         req_headers.update(headers)
-    req = urllib.request.Request(url, headers=req_headers)
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            raw = resp.read().decode("utf-8", errors="replace")
-            return json.loads(raw)
-    except urllib.error.HTTPError as exc:
-        body = ""
+
+    last_exc: Exception | None = None
+    attempts = max(1, max_retries)
+    for attempt in range(attempts):
+        req = urllib.request.Request(url, headers=req_headers)
         try:
-            body = exc.read().decode("utf-8", errors="replace")[:200]
-        except Exception:
-            pass
-        raise RuntimeError(f"HTTP {exc.code} fetching {url}: {body or exc.reason}") from exc
-    except urllib.error.URLError as exc:
-        raise RuntimeError(f"Network error fetching {url}: {exc.reason}") from exc
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                raw = resp.read().decode("utf-8", errors="replace")
+                return json.loads(raw)
+        except urllib.error.HTTPError as exc:
+            body = ""
+            try:
+                body = exc.read().decode("utf-8", errors="replace")[:200]
+            except Exception:
+                pass
+            retry_after = exc.headers.get("Retry-After") if exc.headers else None
+            last_exc = RuntimeError(f"HTTP {exc.code} fetching {url}: {body or exc.reason}")
+            if exc.code in RETRYABLE_STATUS_CODES and attempt < attempts - 1:
+                time.sleep(_retry_delay(attempt, retry_after))
+                continue
+            raise last_exc from exc
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            reason = getattr(exc, "reason", str(exc))
+            last_exc = RuntimeError(f"Network error fetching {url}: {reason}")
+            if attempt < attempts - 1:
+                time.sleep(_retry_delay(attempt))
+                continue
+            raise last_exc from exc
+
+    raise last_exc or RuntimeError(f"Failed fetching {url}")
 
 
-def http_download(url: str, dest: Path, headers: dict[str, str] | None = None, timeout: int = 120) -> Path:
+def http_download(
+    url: str,
+    dest: Path,
+    headers: dict[str, str] | None = None,
+    timeout: int = 120,
+    max_retries: int = DEFAULT_MAX_RETRIES,
+) -> Path:
     dest = Path(dest).resolve()
     dest.parent.mkdir(parents=True, exist_ok=True)
     part = dest.with_name(dest.name + ".part")
     req_headers = {"User-Agent": USER_AGENT}
     if headers:
         req_headers.update(headers)
-    req = urllib.request.Request(url, headers=req_headers)
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp, part.open("wb") as fh:
-            while True:
-                chunk = resp.read(65536)
-                if not chunk:
-                    break
-                fh.write(chunk)
-        part.replace(dest)
-        return dest
-    except Exception:
-        if part.exists():
-            try:
-                part.unlink()
-            except OSError:
-                pass
-        raise
+
+    attempts = max(1, max_retries)
+    for attempt in range(attempts):
+        req = urllib.request.Request(url, headers=req_headers)
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp, part.open("wb") as fh:
+                while True:
+                    chunk = resp.read(65536)
+                    if not chunk:
+                        break
+                    fh.write(chunk)
+            part.replace(dest)
+            return dest
+        except urllib.error.HTTPError as exc:
+            _cleanup_part(part)
+            retry_after = exc.headers.get("Retry-After") if exc.headers else None
+            if exc.code in RETRYABLE_STATUS_CODES and attempt < attempts - 1:
+                time.sleep(_retry_delay(attempt, retry_after))
+                continue
+            raise RuntimeError(f"HTTP {exc.code} downloading {url}: {exc.reason}") from exc
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            _cleanup_part(part)
+            if attempt < attempts - 1:
+                time.sleep(_retry_delay(attempt))
+                continue
+            reason = getattr(exc, "reason", str(exc))
+            raise RuntimeError(f"Network error downloading {url}: {reason}") from exc
+        except Exception:
+            _cleanup_part(part)
+            raise
+
+    return dest
+
+
+def _cleanup_part(part: Path) -> None:
+    if part.exists():
+        try:
+            part.unlink()
+        except OSError:
+            pass
 
 
 def safe_slug(text: str, max_len: int = 48) -> str:
@@ -119,6 +183,101 @@ def format_timestamp(seconds: float) -> str:
     if ms:
         return f"{hours:02d}:{minutes:02d}:{secs:02d}.{ms:03d}"
     return f"{hours:02d}:{minutes:02d}:{secs:02d}"
+
+
+def format_short_timestamp(seconds: float) -> str:
+    """Format seconds as MM:SS (or HH:MM:SS when >= 1 hour)."""
+    if seconds < 0:
+        seconds = 0.0
+    whole = int(seconds)
+    hours, rem = divmod(whole, 3600)
+    minutes, secs = divmod(rem, 60)
+    if hours:
+        return f"{hours:02d}:{minutes:02d}:{secs:02d}"
+    return f"{minutes:02d}:{secs:02d}"
+
+
+def extract_duration(probe_data: dict[str, Any]) -> float | None:
+    """Safely extract duration from ffprobe output (handles WebM/MKV missing format.duration)."""
+    candidates: list[Any] = []
+    fmt = probe_data.get("format") or {}
+    if fmt.get("duration") is not None:
+        candidates.append(fmt.get("duration"))
+    streams = probe_data.get("streams") or []
+    for s in streams:
+        if s.get("codec_type") == "video" and s.get("duration") is not None:
+            candidates.append(s.get("duration"))
+    for s in streams:
+        if s.get("duration") is not None:
+            candidates.append(s.get("duration"))
+    for s in streams:
+        tags = s.get("tags") or {}
+        for key in ("DURATION", "duration"):
+            if tags.get(key):
+                candidates.append(tags[key])
+    fmt_tags = fmt.get("tags") or {}
+    for key in ("DURATION", "duration"):
+        if fmt_tags.get(key):
+            candidates.append(fmt_tags[key])
+
+    for cand in candidates:
+        text = str(cand).strip()
+        if not text or text.upper() == "N/A":
+            continue
+        try:
+            val = float(text)
+            if val > 0:
+                return val
+        except ValueError:
+            try:
+                val = parse_timestamp(text)
+                if val > 0:
+                    return val
+            except ValueError:
+                continue
+    return None
+
+
+def display_dimensions(vstream: dict[str, Any]) -> tuple[int, int, int]:
+    """Return (display_width, display_height, rotation_deg) honoring mobile rotation metadata."""
+    width = int(vstream["width"])
+    height = int(vstream["height"])
+    rotation = 0
+
+    for sd in vstream.get("side_data_list") or []:
+        if isinstance(sd, dict) and sd.get("rotation") is not None:
+            try:
+                rotation = int(round(float(sd["rotation"])))
+                break
+            except (TypeError, ValueError):
+                pass
+
+    if rotation == 0:
+        tags = vstream.get("tags") or {}
+        raw_rot = tags.get("rotate")
+        if raw_rot is not None:
+            try:
+                rotation = int(round(float(raw_rot)))
+            except (TypeError, ValueError):
+                rotation = 0
+
+    normalized = rotation % 360
+    if normalized in (90, 270):
+        return height, width, rotation
+    return width, height, rotation
+
+
+def escape_drawtext(text: str) -> str:
+    """Escape text safely for FFmpeg drawtext filter (expansion=none) inside single quotes."""
+    s = str(text)
+    s = s.replace("\\", "\\\\\\\\")
+    s = s.replace(":", "\\:")
+    s = s.replace("'", "\\'\\\\\\'\\'")
+    s = s.replace(",", "\\,")
+    s = s.replace(";", "\\;")
+    s = s.replace("[", "\\[")
+    s = s.replace("]", "\\]")
+    return s
 
 
 def orientation_of(width: int | None, height: int | None) -> str | None:
@@ -189,3 +348,70 @@ def record_source(out_dir: Path, entry: dict[str, Any]) -> None:
             f"({item['license']}){flag}"
         )
     md_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def format_credits(sources_dir: Path, fmt: str = "youtube") -> str:
+    """Compile SOURCES.json into copy-pasteable youtube, markdown, or json credits."""
+    sources_dir = Path(sources_dir).expanduser().resolve()
+    json_path = sources_dir / "SOURCES.json"
+    if not json_path.is_file():
+        raise FileNotFoundError(f"SOURCES.json not found in {sources_dir}")
+    data = json.loads(json_path.read_text(encoding="utf-8"))
+    if not isinstance(data, list):
+        raise ValueError(f"Invalid SOURCES.json format in {json_path}")
+
+    open_items = [item for item in data if not item.get("needs_license_review")]
+    review_items = [item for item in data if item.get("needs_license_review")]
+
+    if fmt == "json":
+        return json.dumps(
+            {
+                "count": len(data),
+                "open_license": open_items,
+                "needs_review": review_items,
+            },
+            indent=2,
+        )
+
+    if fmt == "markdown":
+        lines = ["## Footage & Asset Credits", ""]
+        for item in open_items:
+            title = f"\"*{item['title']}*\" — " if item.get("title") else ""
+            clip = f" (`{item['clip_range']}`)" if item.get("clip_range") else ""
+            url = f" ([link]({item['page']}))" if item.get("page") else ""
+            lines.append(
+                f"- {title}{item.get('author') or 'Unknown'} via {item.get('source', 'unknown')}{clip}{url} — {item.get('license', '')}"
+            )
+        if review_items:
+            lines.extend(["", "### Review License Before Publishing", ""])
+            for item in review_items:
+                title = f"\"*{item['title']}*\" — " if item.get("title") else ""
+                clip = f" (`{item['clip_range']}`)" if item.get("clip_range") else ""
+                url = f" ([link]({item['page']}))" if item.get("page") else ""
+                lines.append(
+                    f"- **[REVIEW LICENSE]** {title}{item.get('author') or 'Unknown'} via {item.get('source', 'unknown')}{clip}{url} — {item.get('license', '')}"
+                )
+        return "\n".join(lines)
+
+    if fmt == "youtube":
+        lines = ["Footage & Asset Credits:"]
+        for item in open_items:
+            title = f"\"{item['title']}\" by " if item.get("title") else "Clip by "
+            clip = f" [{item['clip_range']}]" if item.get("clip_range") else ""
+            page = f" - {item['page']}" if item.get("page") else ""
+            lines.append(
+                f"- {title}{item.get('author') or 'Unknown'} via {item.get('source', 'unknown')}{clip} ({item.get('license', '')}){page}"
+            )
+        if review_items:
+            lines.append("")
+            lines.append("Items requiring license review before publishing:")
+            for item in review_items:
+                title = f"\"{item['title']}\" by " if item.get("title") else "Clip by "
+                clip = f" [{item['clip_range']}]" if item.get("clip_range") else ""
+                page = f" - {item['page']}" if item.get("page") else ""
+                lines.append(
+                    f"- [REVIEW LICENSE] {title}{item.get('author') or 'Unknown'} via {item.get('source', 'unknown')}{clip} ({item.get('license', '')}){page}"
+                )
+        return "\n".join(lines)
+
+    raise ValueError(f"Unsupported credits format '{fmt}'. Valid: youtube, markdown, json")

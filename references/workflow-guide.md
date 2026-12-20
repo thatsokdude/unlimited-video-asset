@@ -1,29 +1,28 @@
-# Creative Workflow Guide
+# Creative Workflow Guide (v2.0)
 
 Use this step-by-step workflow to turn a raw talking-head, voiceover, or explainer video into a tightly paced cut with visual B-roll while keeping original audio intact.
 
 ## 1. Check the Environment
 
 ```bash
-python3 <SKILL_DIR>/scripts/doctor.py --json
+python3 <SKILL_DIR>/scripts/uva.py doctor --json
 ```
 
-Confirm `ffmpeg` and `ffprobe` are installed. Note which asset sources are ready (`wikimedia`, `archive`, `nasa` work without keys; `pexels`, `pixabay`, `unsplash` activate automatically when their API keys are set; `yt-dlp` activates when `yt-dlp` is installed).
+Confirm `ffmpeg` and `ffprobe` are installed. Note optional filters (`drawtext` enables credit burn-ins) and which sources are ready.
 
-## 2. Inspect the Source Video
+## 2. Inspect the Source Video & Generate a Starter Manifest
 
 ```bash
-python3 <SKILL_DIR>/scripts/analyze.py input.mp4 --pacing medium --contact-sheet work/source-sheet.jpg --json
+python3 <SKILL_DIR>/scripts/uva.py analyze input.mp4 \
+  --pacing medium \
+  --contact-sheet work/source-sheet.jpg \
+  --emit-manifest work/edit.json \
+  --json
 ```
 
-Use the output to learn:
-- **Orientation & resolution** (`landscape` 16:9, `portrait` 9:16, or `square` 1:1)
-- **Scene changes & silence boundaries** (natural edit points)
-- **Suggested cutaway slots** for `fast` (Reels/Shorts/TikTok), `medium` (YouTube explainers), or `cinematic` (documentaries)
+This handles rotated vertical phone footage accurately and outputs orientation, scene cuts, silence boundaries, and suggested non-overlapping cutaway slots.
 
-If the user provided a script or transcript, align each cutaway with the exact phrase it illustrates.
-
-## 3. Draft a Concrete Visual Shot List
+## 3. Draft Concrete Visual Queries
 
 Translate spoken concepts into **concrete, filmable visuals** rather than abstract words:
 
@@ -33,40 +32,28 @@ Translate spoken concepts into **concrete, filmable visuals** rather than abstra
 | "Cities never sleep" | `"busy economy"` | `"drone aerial highway traffic night timelapse"` |
 | "Space exploration changed history" | `"innovation"` | `"saturn v rocket launch pad smoke"` (NASA) |
 
-Decide the right **layout** for each beat:
-- **`full`** — dramatic visual shift or establishing shot.
-- **`pip-tr` / `pip-br`** — keep the speaker visible while showing evidence, charts, or archival photos.
-- **`split-left` / `split-right`** — before/after comparisons or side-by-side commentary.
-- **`fit: "contain"`** — place landscape footage cleanly inside a 9:16 vertical short over a blurred backdrop without slicing off the subject.
+## 4. Source, Preview & Download Only Selected Clips
 
-## 4. Source & Download Only Selected Clips
-
-### Stock & Public-Domain Libraries
+### Parallel Stock & Public-Domain Search
 ```bash
-python3 <SKILL_DIR>/scripts/assets.py search "server room racks lights" --type video --orientation landscape --n 6
-python3 <SKILL_DIR>/scripts/assets.py get pexels:123456 --out-dir broll/
+python3 <SKILL_DIR>/scripts/uva.py search "server room racks lights" --type video --orientation landscape --n 6 --pretty
+python3 <SKILL_DIR>/scripts/uva.py preview wikimedia:123456 --out work/thumb.jpg
+python3 <SKILL_DIR>/scripts/uva.py get pexels:123456 --out-dir broll/
 ```
 
-### `yt-dlp` Web Video & Exact Clip Ranges
+### `yt-dlp` Web Video, Transcript Search & Exact Clip Ranges
 ```bash
-python3 <SKILL_DIR>/scripts/ytdlp_fetch.py search "apollo 11 control room" --cc-only --n 5 --json
-python3 <SKILL_DIR>/scripts/ytdlp_fetch.py info "https://www.youtube.com/watch?v=VIDEO_ID" --json
-python3 <SKILL_DIR>/scripts/ytdlp_fetch.py get "https://www.youtube.com/watch?v=VIDEO_ID" \
-  --start 00:00:42 --end 00:00:48 --max-height 1080 --out-dir broll/
+python3 <SKILL_DIR>/scripts/uva.py yt search "earth from space nasa" --cc-only --n 5 --json
+python3 <SKILL_DIR>/scripts/uva.py yt transcript ytdlp:VIDEO_ID --find "horizon" --json
+python3 <SKILL_DIR>/scripts/uva.py yt get ytdlp:VIDEO_ID --start 00:00:42 --end 00:00:48 --max-height 1080 --out-dir broll/
 ```
 
-Every download automatically logs creator, source URL, and license details into `broll/SOURCES.md` and `broll/SOURCES.json`.
+## 5. Validate, Render, Visually QC & Export Credits
 
-## 5. Validate, Render & Visually QC
+```bash
+python3 <SKILL_DIR>/scripts/uva.py assemble work/edit.json --out output/final.mp4 --dry-run
+python3 <SKILL_DIR>/scripts/uva.py assemble work/edit.json --out output/final.mp4 --qc-dir work/qc/
+python3 <SKILL_DIR>/scripts/uva.py credits broll/ --format youtube
+```
 
-1. Author `edit.json` (see [manifest-schema.md](manifest-schema.md)).
-2. Dry-run to verify every file path, duration, and non-overlapping timestamp:
-   ```bash
-   python3 <SKILL_DIR>/scripts/assemble.py edit.json --out output/final.mp4 --dry-run
-   ```
-3. Render and produce before/during/after QC frames:
-   ```bash
-   python3 <SKILL_DIR>/scripts/assemble.py edit.json --out output/final.mp4 --qc-dir work/qc/
-   ```
-4. Inspect `work/qc/qc-sheet.jpg` (or individual frame PNGs) to check crop, framing, aspect ratio, and transition cleanliness.
-5. Share the finished video along with the attribution credits from `broll/SOURCES.md`.
+Inspect `work/qc/qc-sheet.jpg`, then deliver the final video alongside the copy-pasteable attribution block.

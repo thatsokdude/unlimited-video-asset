@@ -12,3 +12,6 @@ qc/
 *.tmp.mp4
 *.part
 *.ytdl
+build/
+dist/
+*.egg-info/

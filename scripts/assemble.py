@@ -8,12 +8,16 @@ Supports:
 - Still photos with Ken Burns motion (`zoom-in`, `zoom-out`, `pan-left`, `pan-right`, `static`)
 - Hard `cut` or smooth alpha `fade` transitions
 - Playback `speed` multiplier and seamless `loop` for short video clips
-- Bit-exact original audio copy (`-c:a copy`) when muted, OR B-roll audio mixing with original audio ducking
-- Atomic temp-file output, overwrite protection, `--dry-run`, and `--qc-dir` visual QC verification strips
+- Color grading presets (`none`, `cinematic`, `vintage`, `bw`, `vibrant`, `cool`)
+- Optional source credit / label burn-in (`credit` + `credit_position`)
+- Optional background music bed (`music` with `loop`, `volume`, `fade_in`, `fade_out`, `start`)
+- Bit-exact original audio copy (`-c:a copy`) when muted & no music, OR mixed audio with ducking
+- Mobile rotation metadata support, `--auto-even`, atomic temp-file output, `--dry-run`, and `--qc-dir`
 
 Examples:
   assemble.py edit.json --out final.mp4 --dry-run
   assemble.py edit.json --out final.mp4 --qc-dir work/qc/
+  assemble.py edit.json --out final.mp4 --auto-even --json
 """
 from __future__ import annotations
 
@@ -23,11 +27,19 @@ import math
 import shutil
 import subprocess
 import sys
+import tempfile
 from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+from _common import display_dimensions, escape_drawtext, extract_duration
+
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff"}
+FASTSTART_EXTS = {".mp4", ".mov", ".m4v"}
 VALID_LAYOUTS = {
     "full",
     "pip-tr",
@@ -42,6 +54,36 @@ VALID_LAYOUTS = {
 VALID_FITS = {"cover", "contain"}
 VALID_MOTIONS = {"zoom-in", "zoom-out", "pan-left", "pan-right", "static"}
 VALID_TRANSITIONS = {"cut", "fade"}
+VALID_CREDIT_POSITIONS = {"bl", "br", "tl", "tr"}
+GRADE_FILTERS: dict[str, str | None] = {
+    "none": None,
+    "cinematic": "eq=contrast=1.08:saturation=0.92,colorbalance=rs=-0.04:gs=-0.01:bs=0.05:rh=0.04:gh=0.01:bh=-0.03",
+    "vintage": "eq=contrast=0.95:saturation=0.65:brightness=0.03,colorbalance=rs=0.08:gs=0.03:bs=-0.06",
+    "bw": "hue=s=0,eq=contrast=1.1",
+    "vibrant": "eq=contrast=1.06:saturation=1.28",
+    "cool": "eq=contrast=1.03:saturation=0.95,colorbalance=rs=-0.05:gs=0.0:bs=0.07",
+}
+
+_DRAWTEXT_AVAILABLE: bool | None = None
+
+
+def has_drawtext() -> bool:
+    global _DRAWTEXT_AVAILABLE
+    if _DRAWTEXT_AVAILABLE is not None:
+        return _DRAWTEXT_AVAILABLE
+    ffmpeg_bin = shutil.which("ffmpeg")
+    if not ffmpeg_bin:
+        _DRAWTEXT_AVAILABLE = False
+        return False
+    try:
+        out = subprocess.check_output([ffmpeg_bin, "-hide_banner", "-filters"], stderr=subprocess.STDOUT, text=True, timeout=10)
+        _DRAWTEXT_AVAILABLE = any(
+            len(line.strip().split()) >= 2 and line.strip().split()[1] == "drawtext"
+            for line in out.splitlines()
+        )
+    except Exception:
+        _DRAWTEXT_AVAILABLE = False
+    return _DRAWTEXT_AVAILABLE
 
 
 def asset_path(value: str, root: Path) -> Path:
@@ -85,7 +127,7 @@ def probe(path: Path) -> dict[str, Any]:
             "-v",
             "error",
             "-show_entries",
-            "format=duration:stream=codec_type,width,height,r_frame_rate,avg_frame_rate",
+            "format=duration:stream=codec_type,width,height,duration,r_frame_rate,avg_frame_rate:stream_tags=rotate,DURATION:stream_side_data=rotation",
             "-of",
             "json",
             str(path),
@@ -128,7 +170,6 @@ def target_box(layout: str, width: int, height: int, pip_scale: float, pip_margi
         th = even(height // 2)
         return width, th, "0", str(height - th)
 
-    # Picture-in-Picture
     tw = even(width * pip_scale)
     th = even(height * pip_scale)
     m = max(0, int(pip_margin))
@@ -138,7 +179,7 @@ def target_box(layout: str, width: int, height: int, pip_scale: float, pip_margi
         return tw, th, f"W-w-{m}", str(m)
     if layout == "pip-bl":
         return tw, th, str(m), f"H-h-{m}"
-    return tw, th, f"W-w-{m}", f"H-h-{m}"  # pip-br
+    return tw, th, f"W-w-{m}", f"H-h-{m}"
 
 
 def fit_filter_chain(in_label: str, out_label: str, tw: int, th: int, fit: str, idx: int) -> list[str]:
@@ -146,7 +187,6 @@ def fit_filter_chain(in_label: str, out_label: str, tw: int, th: int, fit: str, 
         return [
             f"{in_label}scale={tw}:{th}:force_original_aspect_ratio=increase,crop={tw}:{th},setsar=1{out_label}"
         ]
-    # Blurred-background contain (ideal for landscape clips inside 9:16 vertical videos)
     bg = f"[bg{idx}]"
     fg = f"[fg{idx}]"
     bgb = f"[bgb{idx}]"
@@ -162,7 +202,6 @@ def fit_filter_chain(in_label: str, out_label: str, tw: int, th: int, fit: str, 
 def ken_burns_filter(in_label: str, out_label: str, tw: int, th: int, duration: float, fps: float, motion: str, fit: str, idx: int) -> list[str]:
     frames = max(2, int(round(duration * fps)))
     denom = max(1, frames - 1)
-    # Render onto a 2x canvas for smooth subpixel zoom/pan
     cw, ch = tw * 2, th * 2
     chains = fit_filter_chain(in_label, f"[kb_src{idx}]", cw, ch, fit, idx)
     if motion == "zoom-in":
@@ -193,7 +232,36 @@ def ken_burns_filter(in_label: str, out_label: str, tw: int, th: int, duration: 
     return chains
 
 
-def build_plan(manifest_path: Path, output_path: Path, *, force: bool = False) -> dict[str, Any]:
+def _drawtext_filter(text: str, position: str, box_h: int, text_file: Path | None = None) -> str:
+    fontsize = max(12, min(28, int(round(box_h * 0.032))))
+    pad = max(10, int(round(box_h * 0.025)))
+    if position == "tl":
+        x, y = str(pad), str(pad)
+    elif position == "tr":
+        x, y = f"w-tw-{pad}", str(pad)
+    elif position == "br":
+        x, y = f"w-tw-{pad}", f"h-th-{pad}"
+    else:  # bl
+        x, y = str(pad), f"h-th-{pad}"
+    if text_file is not None:
+        safe_path = str(text_file).replace("\\", "/").replace(":", "\\:").replace("'", "\\'")
+        text_arg = f"textfile='{safe_path}'"
+    else:
+        text_arg = f"text='{escape_drawtext(text)}'"
+    return (
+        f"drawtext={text_arg}:expansion=none:fontsize={fontsize}:fontcolor=white:"
+        f"box=1:boxcolor=black@0.55:boxborderw=6:x={x}:y={y}"
+    )
+
+
+def build_plan(
+    manifest_path: Path,
+    output_path: Path,
+    *,
+    force: bool = False,
+    auto_even: bool = False,
+    text_dir: Path | None = None,
+) -> dict[str, Any]:
     if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
         raise ValueError("ffmpeg and ffprobe are required")
 
@@ -212,16 +280,24 @@ def build_plan(manifest_path: Path, output_path: Path, *, force: bool = False) -
     if output == source:
         raise ValueError("Output path must not be the same as the source video")
 
+    effective_auto_even = bool(auto_even or manifest.get("auto_even", False))
+
     src_info = probe(source)
     vstream = next((s for s in src_info.get("streams", []) if s.get("codec_type") == "video"), None)
     if vstream is None:
         raise ValueError("Input has no video stream")
     src_has_audio = any(s.get("codec_type") == "audio" for s in src_info.get("streams", []))
-    width, height = int(vstream["width"]), int(vstream["height"])
-    if width % 2 or height % 2:
-        raise ValueError("Source dimensions must be even for H.264 output")
+    raw_w, raw_h, src_rotation = display_dimensions(vstream)
+    if (raw_w % 2 or raw_h % 2) and not effective_auto_even:
+        raise ValueError(
+            f"Source dimensions {raw_w}x{raw_h} must be even for H.264 output (pass --auto-even or set \"auto_even\": true)"
+        )
+    width = raw_w + (raw_w % 2) if effective_auto_even else raw_w
+    height = raw_h + (raw_h % 2) if effective_auto_even else raw_h
     src_fps = parse_fps(vstream.get("avg_frame_rate") or vstream.get("r_frame_rate"))
-    src_duration = float(src_info["format"]["duration"])
+    src_duration = extract_duration(src_info)
+    if src_duration is None or src_duration <= 0:
+        raise ValueError(f"Could not determine duration of source video: {source}")
 
     cuts = manifest.get("cutaways")
     if not isinstance(cuts, list) or not cuts:
@@ -238,8 +314,17 @@ def build_plan(manifest_path: Path, output_path: Path, *, force: bool = False) -
     audio_mix_labels: list[str] = []
     duck_terms: list[tuple[float, float, float]] = []
     cut_summary: list[dict[str, Any]] = []
+    warnings: list[str] = []
 
+    base_label = "[0:v:0]"
+    if width != raw_w or height != raw_h:
+        v_filters.append(f"[0:v:0]pad={width}:{height}:0:0:black[src_even]")
+        base_label = "[src_even]"
+
+    next_input_idx = 1
     previous_end = 0.0
+    drawtext_ok: bool | None = None
+
     for idx, cut in enumerate(cuts):
         if not isinstance(cut, dict):
             raise ValueError(f"Cutaway #{idx} must be an object")
@@ -256,6 +341,9 @@ def build_plan(manifest_path: Path, output_path: Path, *, force: bool = False) -
         pip_margin = int(cut.get("pip_margin", 32))
         audio_vol = number(cut.get("audio_volume", 0.0), "audio_volume", max_val=2.0)
         duck_orig = number(cut.get("duck_original", 1.0), "duck_original", max_val=1.0)
+        grade = str(cut.get("grade", "none")).lower()
+        credit_text = cut.get("credit") or cut.get("label")
+        credit_pos = str(cut.get("credit_position", "bl")).lower()
 
         if layout not in VALID_LAYOUTS:
             raise ValueError(f"Invalid layout '{layout}'. Valid: {sorted(VALID_LAYOUTS)}")
@@ -263,6 +351,10 @@ def build_plan(manifest_path: Path, output_path: Path, *, force: bool = False) -
             raise ValueError(f"Invalid fit '{fit}'. Valid: {sorted(VALID_FITS)}")
         if transition not in VALID_TRANSITIONS:
             raise ValueError(f"Invalid transition '{transition}'. Valid: {sorted(VALID_TRANSITIONS)}")
+        if grade not in GRADE_FILTERS:
+            raise ValueError(f"Invalid grade '{grade}'. Valid: {sorted(GRADE_FILTERS)}")
+        if credit_pos not in VALID_CREDIT_POSITIONS:
+            raise ValueError(f"Invalid credit_position '{credit_pos}'. Valid: {sorted(VALID_CREDIT_POSITIONS)}")
         if start < previous_end - 1e-6 or start + duration > src_duration + 0.002:
             raise ValueError("Cutaways must be ordered, non-overlapping and inside the original video")
 
@@ -281,17 +373,26 @@ def build_plan(manifest_path: Path, output_path: Path, *, force: bool = False) -
         asset_has_audio = (not still) and any(s.get("codec_type") == "audio" for s in info.get("streams", []))
 
         needed_src_dur = duration * speed
-        if not still and not loop:
-            asset_dur = float((info.get("format") or {}).get("duration") or 0.0)
-            if clip_start + needed_src_dur > asset_dur + 0.002:
-                raise ValueError(
-                    f"B-roll is too short: {asset} (needs {clip_start + needed_src_dur:.2f}s, has {asset_dur:.2f}s; set loop:true to loop)"
-                )
+        if not still:
+            asset_dur = extract_duration(info)
+            if loop:
+                if asset_dur is not None and clip_start >= asset_dur - 1e-3:
+                    raise ValueError(
+                        f"source_start ({clip_start:.2f}s) must be less than B-roll duration ({asset_dur:.2f}s): {asset}"
+                    )
+            else:
+                if asset_dur is None:
+                    raise ValueError(f"Could not determine duration of B-roll: {asset}")
+                if clip_start + needed_src_dur > asset_dur + 0.002:
+                    raise ValueError(
+                        f"B-roll is too short: {asset} (needs {clip_start + needed_src_dur:.2f}s, has {asset_dur:.2f}s; set loop:true to loop)"
+                    )
 
         if not still and loop:
             cmd.extend(["-stream_loop", "-1"])
         cmd.extend(["-i", str(asset)])
-        in_idx = idx + 1
+        in_idx = next_input_idx
+        next_input_idx += 1
 
         tw, th, ox, oy = target_box(layout, width, height, pip_scale, pip_margin)
 
@@ -304,8 +405,25 @@ def build_plan(manifest_path: Path, output_path: Path, *, force: bool = False) -
             )
             v_filters.extend(fit_filter_chain(f"[trim{idx}]", f"[raw{idx}]", tw, th, fit, idx))
 
-        # Optional PiP border + optional fade alpha + timeline PTS shift
         post_ops: list[str] = []
+        grade_expr = GRADE_FILTERS[grade]
+        if grade_expr:
+            post_ops.append(grade_expr)
+
+        applied_credit = None
+        if credit_text:
+            if drawtext_ok is None:
+                drawtext_ok = has_drawtext()
+            if drawtext_ok:
+                tf_path = None
+                if text_dir is not None:
+                    tf_path = text_dir / f"credit_{idx:02d}.txt"
+                    tf_path.write_text(str(credit_text), encoding="utf-8")
+                post_ops.append(_drawtext_filter(str(credit_text), credit_pos, th, text_file=tf_path))
+                applied_credit = str(credit_text)
+            else:
+                warnings.append(f"Skipped credit burn-in on cutaway #{idx}: ffmpeg drawtext filter is unavailable.")
+
         if layout.startswith("pip-"):
             post_ops.append("format=yuva420p")
             post_ops.append("pad=w=iw+8:h=ih+8:x=4:y=4:color=white@0.85")
@@ -320,24 +438,30 @@ def build_plan(manifest_path: Path, output_path: Path, *, force: bool = False) -
         post_ops.append(f"setpts=PTS+{start:.6f}/TB")
         v_filters.append(f"[raw{idx}]{','.join(post_ops)}[cut{idx}]")
 
-        base = "[0:v:0]" if idx == 0 else f"[v{idx - 1}]"
+        base = base_label if idx == 0 else f"[v{idx - 1}]"
+        end_t = start + duration
+        # Half-open window prevents boundary-frame collisions on back-to-back cutaways
         v_filters.append(
             f"{base}[cut{idx}]overlay={ox}:{oy}:eof_action=pass:repeatlast=0:"
-            f"enable='between(t,{start:.6f},{start + duration:.6f})'[v{idx}]"
+            f"enable='gte(t,{start:.6f})*lt(t,{end_t:.6f})'[v{idx}]"
         )
 
-        # Optional audio mixing for this cutaway
         if audio_vol > 0.0 and asset_has_audio:
             delay_ms = int(round(start * 1000))
-            a_ops = [f"atrim=start={clip_start}:duration={needed_src_dur}", "asetpts=PTS-STARTPTS"]
+            a_ops = [
+                f"atrim=start={clip_start}:duration={needed_src_dur}",
+                "asetpts=PTS-STARTPTS",
+            ]
             if abs(speed - 1.0) > 1e-4:
                 a_ops.append(atempo_chain(speed))
+            a_ops.append("aformat=sample_rates=48000:channel_layouts=stereo")
             a_ops.append(f"volume={audio_vol:.4f}")
-            a_ops.append(f"adelay={delay_ms}|{delay_ms}")
+            if delay_ms > 0:
+                a_ops.append(f"adelay={delay_ms}:all=1")
             a_filters.append(f"[{in_idx}:a:0]{','.join(a_ops)}[ca{idx}]")
             audio_mix_labels.append(f"[ca{idx}]")
             if duck_orig < 0.999:
-                duck_terms.append((start, start + duration, duck_orig))
+                duck_terms.append((start, end_t, duck_orig))
 
         cut_summary.append({
             "index": idx,
@@ -349,25 +473,73 @@ def build_plan(manifest_path: Path, output_path: Path, *, force: bool = False) -
             "fit": fit,
             "motion": motion if still else None,
             "transition": transition,
+            "grade": grade,
+            "credit": applied_credit,
             "speed": speed,
             "loop": loop,
             "audio_volume": audio_vol if asset_has_audio else 0.0,
         })
-        previous_end = start + duration
+        previous_end = end_t
+
+    # Optional top-level background music bed
+    music_cfg = manifest.get("music")
+    music_summary = None
+    if music_cfg is not None:
+        if not isinstance(music_cfg, dict) or not music_cfg.get("file"):
+            raise ValueError("music must be an object containing 'file'")
+        music_path = asset_path(str(music_cfg["file"]), root)
+        if not music_path.is_file():
+            raise ValueError(f"Music file not found: {music_path}")
+        m_info = probe(music_path)
+        if not any(s.get("codec_type") == "audio" for s in m_info.get("streams", [])):
+            raise ValueError(f"Music file has no audio stream: {music_path}")
+        m_vol = number(music_cfg.get("volume", 0.15), "music.volume", max_val=2.0)
+        m_loop = bool(music_cfg.get("loop", True))
+        m_start = number(music_cfg.get("start", 0.0), "music.start")
+        m_fade_in = number(music_cfg.get("fade_in", 1.0), "music.fade_in")
+        m_fade_out = number(music_cfg.get("fade_out", 2.0), "music.fade_out")
+        if m_loop:
+            cmd.extend(["-stream_loop", "-1"])
+        cmd.extend(["-i", str(music_path)])
+        m_idx = next_input_idx
+        next_input_idx += 1
+
+        m_ops = [
+            f"atrim=start={m_start}:duration={src_duration:.4f}",
+            "asetpts=PTS-STARTPTS",
+            "aformat=sample_rates=48000:channel_layouts=stereo",
+        ]
+        if m_fade_in > 0:
+            fi = min(m_fade_in, src_duration / 2.0)
+            m_ops.append(f"afade=t=in:st=0:d={fi:.4f}")
+        if m_fade_out > 0:
+            fo = min(m_fade_out, src_duration / 2.0)
+            fo_st = max(0.0, src_duration - fo)
+            m_ops.append(f"afade=t=out:st={fo_st:.4f}:d={fo:.4f}")
+        m_ops.append(f"volume={m_vol:.4f}")
+        a_filters.append(f"[{m_idx}:a:0]{','.join(m_ops)}[bgm]")
+        audio_mix_labels.append("[bgm]")
+        music_summary = {
+            "file": str(music_path),
+            "volume": m_vol,
+            "loop": m_loop,
+            "start": m_start,
+            "fade_in": m_fade_in,
+            "fade_out": m_fade_out,
+        }
 
     mix_audio = bool(audio_mix_labels)
     if mix_audio:
         if src_has_audio:
+            orig_ops = ["aformat=sample_rates=48000:channel_layouts=stereo"]
             if duck_terms:
                 expr = "1"
                 for s, e, d in reversed(duck_terms):
-                    expr = f"if(between(t,{s:.4f},{e:.4f}),{d:.4f},{expr})"
-                a_filters.insert(0, f"[0:a:0]volume='{expr}':eval=frame[orig_a]")
-                inputs_str = "[orig_a]" + "".join(audio_mix_labels)
-                n_inputs = 1 + len(audio_mix_labels)
-            else:
-                inputs_str = "[0:a:0]" + "".join(audio_mix_labels)
-                n_inputs = 1 + len(audio_mix_labels)
+                    expr = f"if(gte(t,{s:.4f})*lt(t,{e:.4f}),{d:.4f},{expr})"
+                orig_ops.append(f"volume='{expr}':eval=frame")
+            a_filters.insert(0, f"[0:a:0]{','.join(orig_ops)}[orig_a]")
+            inputs_str = "[orig_a]" + "".join(audio_mix_labels)
+            n_inputs = 1 + len(audio_mix_labels)
             a_filters.append(
                 f"{inputs_str}amix=inputs={n_inputs}:duration=first:dropout_transition=0:normalize=0[aout]"
             )
@@ -401,10 +573,10 @@ def build_plan(manifest_path: Path, output_path: Path, *, force: bool = False) -
         str(crf),
         "-pix_fmt",
         "yuv420p",
-        "-movflags",
-        "+faststart",
-        str(temp_out),
     ])
+    if output.suffix.lower() in FASTSTART_EXTS:
+        cmd.extend(["-movflags", "+faststart"])
+    cmd.append(str(temp_out))
 
     return {
         "source": str(source),
@@ -412,12 +584,26 @@ def build_plan(manifest_path: Path, output_path: Path, *, force: bool = False) -
         "temp_output": str(temp_out),
         "width": width,
         "height": height,
+        "rotation": src_rotation,
         "fps": round(src_fps, 3),
         "duration": round(src_duration, 3),
         "audio_mode": "mixed" if mix_audio else ("copy" if src_has_audio else "none"),
+        "music": music_summary,
         "cutaways": cut_summary,
+        "warnings": warnings,
         "command": cmd,
     }
+
+
+def _extract_single_frame(video: Path, ts: float, dest: Path) -> bool:
+    for cmd in (
+        ["ffmpeg", "-nostdin", "-v", "error", "-y", "-ss", f"{ts:.3f}", "-i", str(video), "-frames:v", "1", str(dest)],
+        ["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", str(video), "-ss", f"{ts:.3f}", "-frames:v", "1", str(dest)],
+    ):
+        subprocess.run(cmd, check=False)
+        if dest.is_file() and dest.stat().st_size > 0:
+            return True
+    return False
 
 
 def generate_qc_frames(output: Path, plan: dict[str, Any], qc_dir: Path) -> dict[str, Any]:
@@ -425,6 +611,8 @@ def generate_qc_frames(output: Path, plan: dict[str, Any], qc_dir: Path) -> dict
     qc_dir = qc_dir.expanduser().resolve()
     qc_dir.mkdir(parents=True, exist_ok=True)
     dur = float(plan["duration"])
+    fps = float(plan.get("fps") or 30.0)
+    safe_end = max(0.0, dur - (1.5 / max(fps, 1.0)))
     frame_paths: list[Path] = []
 
     for c in plan["cutaways"]:
@@ -432,42 +620,27 @@ def generate_qc_frames(output: Path, plan: dict[str, Any], qc_dir: Path) -> dict
         at = float(c["at"])
         cdur = float(c["duration"])
         samples = [
-            ("before", max(0.0, at - 0.25)),
-            ("mid", min(dur - 0.05, at + cdur / 2.0)),
-            ("after", min(dur - 0.05, at + cdur + 0.25)),
+            ("before", min(safe_end, max(0.0, at - 0.25))),
+            ("mid", min(safe_end, max(0.0, at + cdur / 2.0))),
+            ("after", min(safe_end, max(0.0, at + cdur + 0.25))),
         ]
         for label, ts in samples:
             dest = qc_dir / f"cut{idx:02d}-{label}.png"
-            subprocess.run(
-                [
-                    "ffmpeg",
-                    "-nostdin",
-                    "-v",
-                    "error",
-                    "-y",
-                    "-ss",
-                    f"{max(0.0, ts):.3f}",
-                    "-i",
-                    str(output),
-                    "-frames:v",
-                    "1",
-                    str(dest),
-                ],
-                check=True,
-            )
-            frame_paths.append(dest)
+            if _extract_single_frame(output, ts, dest):
+                frame_paths.append(dest)
 
     sheet_path = qc_dir / "qc-sheet.jpg"
     if frame_paths:
-        rows = len(plan["cutaways"])
+        n_frames = len(frame_paths)
+        cols = min(3, n_frames)
+        rows = math.ceil(n_frames / cols)
         inputs: list[str] = []
         for fp in frame_paths:
             inputs.extend(["-i", str(fp)])
-        stack_in = "".join(f"[s{i}]" for i in range(len(frame_paths)))
-        # Use tile via concat for arbitrary aspect ratios without hardcoded row heights
+        stack_in = "".join(f"[s{i}]" for i in range(n_frames))
         tile_filt = (
-            ";".join(f"[{i}:v]scale=320:-2,setsar=1[s{i}]" for i in range(len(frame_paths)))
-            + f";{stack_in}concat=n={len(frame_paths)}:v=1:a=0,tile=3x{rows}[sheet]"
+            ";".join(f"[{i}:v]scale=320:-2,setsar=1[s{i}]" for i in range(n_frames))
+            + f";{stack_in}concat=n={n_frames}:v=1:a=0,tile={cols}x{rows}[sheet]"
         )
         subprocess.run(
             [
@@ -501,25 +674,33 @@ def run(
     *,
     force: bool = False,
     dry_run: bool = False,
+    auto_even: bool = False,
     qc_dir: str | Path | None = None,
 ) -> dict[str, Any]:
-    plan = build_plan(Path(manifest_path), Path(output_path), force=force)
     if dry_run:
-        return plan
+        return build_plan(Path(manifest_path), Path(output_path), force=force, auto_even=auto_even)
 
-    output = Path(plan["output"])
-    temp_out = Path(plan["temp_output"])
-    output.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        subprocess.run(plan["command"], check=True)
-        temp_out.replace(output)
-    except Exception:
-        if temp_out.exists():
-            try:
-                temp_out.unlink()
-            except OSError:
-                pass
-        raise
+    with tempfile.TemporaryDirectory(prefix="uva-text-") as tmp_text:
+        plan = build_plan(
+            Path(manifest_path),
+            Path(output_path),
+            force=force,
+            auto_even=auto_even,
+            text_dir=Path(tmp_text),
+        )
+        output = Path(plan["output"])
+        temp_out = Path(plan["temp_output"])
+        output.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            subprocess.run(plan["command"], check=True)
+            temp_out.replace(output)
+        except Exception:
+            if temp_out.exists():
+                try:
+                    temp_out.unlink()
+                except OSError:
+                    pass
+            raise
 
     if qc_dir is not None:
         plan["qc"] = generate_qc_frames(output, plan, Path(qc_dir))
@@ -531,13 +712,21 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("manifest", help="Path to JSON assembly manifest")
     parser.add_argument("--out", required=True, help="Output video path (must not exist unless --force)")
     parser.add_argument("--force", action="store_true", help="Overwrite existing output file")
+    parser.add_argument("--auto-even", action="store_true", help="Pad odd source dimensions by 1px for H.264 compatibility")
     parser.add_argument("--dry-run", action="store_true", help="Validate manifest and print render plan without rendering")
     parser.add_argument("--qc-dir", default=None, help="Generate before/mid/after QC frames and contact sheet")
     parser.add_argument("--json", action="store_true", help="Output structured JSON result")
     args = parser.parse_args(argv)
 
     try:
-        result = run(args.manifest, args.out, force=args.force, dry_run=args.dry_run, qc_dir=args.qc_dir)
+        result = run(
+            args.manifest,
+            args.out,
+            force=args.force,
+            dry_run=args.dry_run,
+            auto_even=args.auto_even,
+            qc_dir=args.qc_dir,
+        )
     except (KeyError, ValueError, OSError, subprocess.CalledProcessError, json.JSONDecodeError) as exc:
         sys.exit(f"B-roll assembly failed: {exc}")
 
@@ -545,6 +734,8 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(result, indent=2))
     else:
         print(f"B-roll edit: {result['output']} ({len(result['cutaways'])} cutaway(s), audio={result['audio_mode']})")
+        for w in result.get("warnings", []):
+            print(f"[warning] {w}", file=sys.stderr)
         if result.get("qc", {}).get("sheet"):
             print(f"QC sheet:    {result['qc']['sheet']}")
     return 0

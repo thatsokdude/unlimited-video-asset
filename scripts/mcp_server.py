@@ -1,0 +1,423 @@
+#!/usr/bin/env python3
+"""Zero-dependency MCP (Model Context Protocol) stdio server for Unlimited Video Asset.
+
+Speaks JSON-RPC 2.0 over newline-delimited stdin/stdout (protocolVersion 2024-11-05).
+Works out of the box with Claude Desktop, Cursor, Windsurf, VS Code Copilot,
+Antigravity, Zed, Continue, and any MCP-compatible AI agent.
+
+Run:
+  python3 scripts/mcp_server.py
+  uva mcp
+"""
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+import analyze as analyze_mod
+import assemble as assemble_mod
+import assets as assets_mod
+import doctor as doctor_mod
+import ytdlp_fetch as ytdlp_mod
+from _common import format_credits
+
+PROTOCOL_VERSION = "2024-11-05"
+SERVER_INFO = {"name": "unlimited-video-asset", "version": "2.0.0"}
+
+TOOLS: list[dict[str, Any]] = [
+    {
+        "name": "doctor_checkup",
+        "description": "Check Python, ffmpeg, ffprobe, yt-dlp, FFmpeg filters, cache writability, and asset source readiness.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "network": {"type": "boolean", "description": "Also test live reachability of zero-key APIs.", "default": False},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "analyze_video",
+        "description": "Probe a source video (honoring mobile rotation), detect scene cuts & silences, suggest cutaway slots, and optionally create a storyboard sheet or starter manifest.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "video": {"type": "string", "description": "Path to the source video file."},
+                "pacing": {"type": "string", "enum": ["fast", "medium", "cinematic"], "default": "medium"},
+                "contact_sheet": {"type": "string", "description": "Optional path to write storyboard thumbnail grid (.jpg/.png)."},
+                "emit_manifest": {"type": "string", "description": "Optional path to write starter cutaway manifest JSON."},
+                "force": {"type": "boolean", "default": False},
+            },
+            "required": ["video"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "list_asset_sources",
+        "description": "List all stock and zero-key public-domain asset sources and whether their API keys are configured.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "name": "search_assets",
+        "description": "Search Wikimedia Commons, NASA, Internet Archive (zero-key) plus configured Pexels, Pixabay, and Unsplash in parallel.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Concrete visual description query."},
+                "type": {"type": "string", "enum": ["video", "photo", "audio"], "default": "video"},
+                "source": {"type": "string", "default": "auto", "description": "Comma-separated sources or 'auto'."},
+                "orientation": {"type": "string", "enum": ["any", "landscape", "portrait", "square"], "default": "any"},
+                "min_duration": {"type": "number"},
+                "max_duration": {"type": "number"},
+                "n": {"type": "integer", "minimum": 1, "maximum": 30, "default": 6},
+            },
+            "required": ["query"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "preview_asset",
+        "description": "Download the lightweight preview thumbnail for a search result ID before downloading the full media file.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "id": {"type": "string", "description": "Asset ID returned by search_assets."},
+                "out": {"type": "string", "description": "Output image path for the preview thumbnail."},
+            },
+            "required": ["id", "out"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "download_asset",
+        "description": "Download a selected asset by search result ID and record attribution in SOURCES.md and SOURCES.json.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "id": {"type": "string", "description": "Asset ID returned by search_assets."},
+                "out_dir": {"type": "string", "description": "Destination folder for the media file and SOURCES files."},
+                "name": {"type": "string", "description": "Optional filename stem."},
+                "force": {"type": "boolean", "default": False},
+            },
+            "required": ["id", "out_dir"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "ytdlp_search",
+        "description": "Search YouTube via yt-dlp (supports cc_only for Creative Commons videos).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string"},
+                "n": {"type": "integer", "minimum": 1, "maximum": 25, "default": 6},
+                "cc_only": {"type": "boolean", "default": False},
+                "min_duration": {"type": "number"},
+                "max_duration": {"type": "number"},
+            },
+            "required": ["query"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "ytdlp_info",
+        "description": "Inspect metadata, duration, resolution, license, and chapters for a URL or ytdlp:VIDEO_ID.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "url": {"type": "string", "description": "Video URL or shorthand ytdlp:VIDEO_ID."},
+            },
+            "required": ["url"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "ytdlp_transcript",
+        "description": "Fetch a clean, deduplicated timestamped transcript for a URL or ytdlp:VIDEO_ID with optional keyword filtering.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "url": {"type": "string"},
+                "lang": {"type": "string", "default": "en"},
+                "find": {"type": "string", "description": "Optional case-insensitive keyword filter."},
+                "context": {"type": "integer", "default": 1},
+                "max_lines": {"type": "integer", "default": 120},
+                "manual_only": {"type": "boolean", "default": False},
+            },
+            "required": ["url"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "ytdlp_download",
+        "description": "Download a video, audio track, or exact start/end clip range using yt-dlp and record provenance.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "url": {"type": "string", "description": "Video URL or shorthand ytdlp:VIDEO_ID."},
+                "out_dir": {"type": "string"},
+                "start": {"type": "string", "description": "Start timestamp (seconds or HH:MM:SS)."},
+                "end": {"type": "string", "description": "End timestamp (seconds or HH:MM:SS)."},
+                "max_height": {"type": "integer", "default": 1080},
+                "audio_only": {"type": "boolean", "default": False},
+                "audio_format": {"type": "string", "enum": ["mp3", "wav", "m4a", "opus"], "default": "mp3"},
+                "no_audio": {"type": "boolean", "default": False},
+                "name": {"type": "string"},
+                "force": {"type": "boolean", "default": False},
+            },
+            "required": ["url", "out_dir"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "assemble_cutaways",
+        "description": "Render cutaways (video, Ken Burns photos, PiP, split-screen, fades, grades, credits, music bed) onto a video.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "manifest": {"type": "string", "description": "Path to cutaway JSON manifest."},
+                "out": {"type": "string", "description": "Output video path."},
+                "auto_even": {"type": "boolean", "default": False},
+                "dry_run": {"type": "boolean", "default": False},
+                "force": {"type": "boolean", "default": False},
+                "qc_dir": {"type": "string", "description": "Optional directory for before/mid/after QC frames and contact sheet."},
+            },
+            "required": ["manifest", "out"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "format_credits",
+        "description": "Format SOURCES.json in a folder into copy-pasteable youtube, markdown, or json credits.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "dir": {"type": "string", "description": "Folder containing SOURCES.json."},
+                "format": {"type": "string", "enum": ["youtube", "markdown", "json"], "default": "youtube"},
+            },
+            "required": ["dir"],
+            "additionalProperties": False,
+        },
+    },
+]
+
+
+def _capture_cli(fn, argv: list[str]) -> tuple[int, str, str]:
+    out_buf = io.StringIO()
+    err_buf = io.StringIO()
+    with contextlib.redirect_stdout(out_buf), contextlib.redirect_stderr(err_buf):
+        rc = fn(argv)
+    return rc, out_buf.getvalue(), err_buf.getvalue()
+
+
+def call_tool(name: str, args: dict[str, Any]) -> tuple[str, bool]:
+    """Execute an MCP tool and return (text_content, is_error)."""
+    try:
+        if name == "doctor_checkup":
+            data = doctor_mod.run_checkup(check_network=bool(args.get("network", False)))
+            return json.dumps(data, indent=2), False
+
+        if name == "analyze_video":
+            data = analyze_mod.analyze_video(
+                Path(args["video"]),
+                pacing=str(args.get("pacing", "medium")),
+                contact_sheet=Path(args["contact_sheet"]) if args.get("contact_sheet") else None,
+                emit_manifest=Path(args["emit_manifest"]) if args.get("emit_manifest") else None,
+                force=bool(args.get("force", False)),
+            )
+            return json.dumps(data, indent=2), False
+
+        if name == "list_asset_sources":
+            rc, out, err = _capture_cli(assets_mod.main, ["sources"])
+            return (out if rc == 0 else err or out), rc != 0
+
+        if name == "search_assets":
+            data = assets_mod.search_assets(
+                str(args["query"]),
+                kind=str(args.get("type", "video")),
+                source=str(args.get("source", "auto")),
+                orientation=str(args.get("orientation", "any")),
+                min_duration=args.get("min_duration"),
+                max_duration=args.get("max_duration"),
+                n=int(args.get("n", 6)),
+            )
+            return json.dumps(data, indent=2), False
+
+        if name == "preview_asset":
+            rc, out, err = _capture_cli(
+                assets_mod.main,
+                ["preview", str(args["id"]), "--out", str(args["out"]), "--json"],
+            )
+            return (out if rc == 0 else err or out), rc != 0
+
+        if name == "download_asset":
+            argv = ["get", str(args["id"]), "--out-dir", str(args["out_dir"]), "--json"]
+            if args.get("name"):
+                argv.extend(["--name", str(args["name"])])
+            if args.get("force"):
+                argv.append("--force")
+            rc, out, err = _capture_cli(assets_mod.main, argv)
+            return (out if rc == 0 else err or out), rc != 0
+
+        if name == "ytdlp_search":
+            argv = ["search", str(args["query"]), "--n", str(args.get("n", 6)), "--json"]
+            if args.get("cc_only"):
+                argv.append("--cc-only")
+            if args.get("min_duration") is not None:
+                argv.extend(["--min-duration", str(args["min_duration"])])
+            if args.get("max_duration") is not None:
+                argv.extend(["--max-duration", str(args["max_duration"])])
+            rc, out, err = _capture_cli(ytdlp_mod.main, argv)
+            return (out if rc == 0 else err or out), rc != 0
+
+        if name == "ytdlp_info":
+            rc, out, err = _capture_cli(ytdlp_mod.main, ["info", str(args["url"]), "--json"])
+            return (out if rc == 0 else err or out), rc != 0
+
+        if name == "ytdlp_transcript":
+            argv = [
+                "transcript",
+                str(args["url"]),
+                "--lang",
+                str(args.get("lang", "en")),
+                "--context",
+                str(args.get("context", 1)),
+                "--max-lines",
+                str(args.get("max_lines", 120)),
+                "--json",
+            ]
+            if args.get("find"):
+                argv.extend(["--find", str(args["find"])])
+            if args.get("manual_only"):
+                argv.append("--manual-only")
+            rc, out, err = _capture_cli(ytdlp_mod.main, argv)
+            return (out if rc == 0 else err or out), rc != 0
+
+        if name == "ytdlp_download":
+            argv = ["get", str(args["url"]), "--out-dir", str(args["out_dir"]), "--json"]
+            if args.get("start") is not None:
+                argv.extend(["--start", str(args["start"])])
+            if args.get("end") is not None:
+                argv.extend(["--end", str(args["end"])])
+            if args.get("max_height") is not None:
+                argv.extend(["--max-height", str(args["max_height"])])
+            if args.get("audio_only"):
+                argv.append("--audio-only")
+            if args.get("audio_format"):
+                argv.extend(["--audio-format", str(args["audio_format"])])
+            if args.get("no_audio"):
+                argv.append("--no-audio")
+            if args.get("name"):
+                argv.extend(["--name", str(args["name"])])
+            if args.get("force"):
+                argv.append("--force")
+            rc, out, err = _capture_cli(ytdlp_mod.main, argv)
+            return (out if rc == 0 else err or out), rc != 0
+
+        if name == "assemble_cutaways":
+            data = assemble_mod.run(
+                args["manifest"],
+                args["out"],
+                force=bool(args.get("force", False)),
+                dry_run=bool(args.get("dry_run", False)),
+                auto_even=bool(args.get("auto_even", False)),
+                qc_dir=args.get("qc_dir"),
+            )
+            return json.dumps(data, indent=2), False
+
+        if name == "format_credits":
+            text = format_credits(Path(args["dir"]), fmt=str(args.get("format", "youtube")))
+            return text, False
+
+        return f"Unknown tool: {name}", True
+    except Exception as exc:
+        return f"Error: {exc}", True
+
+
+def handle_message(msg: dict[str, Any]) -> dict[str, Any] | None:
+    req_id = msg.get("id")
+    method = msg.get("method")
+    params = msg.get("params") or {}
+
+    if req_id is None:
+        # Notification (e.g., notifications/initialized) — no response required
+        return None
+
+    if method == "initialize":
+        return {
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "result": {
+                "protocolVersion": PROTOCOL_VERSION,
+                "capabilities": {"tools": {"listChanged": False}},
+                "serverInfo": SERVER_INFO,
+            },
+        }
+
+    if method == "ping":
+        return {"jsonrpc": "2.0", "id": req_id, "result": {}}
+
+    if method == "tools/list":
+        return {"jsonrpc": "2.0", "id": req_id, "result": {"tools": TOOLS}}
+
+    if method == "tools/call":
+        tool_name = params.get("name")
+        tool_args = params.get("arguments") or {}
+        if not isinstance(tool_name, str) or not isinstance(tool_args, dict):
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "error": {"code": -32602, "message": "Invalid tools/call parameters"},
+            }
+        text, is_error = call_tool(tool_name, tool_args)
+        return {
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "result": {
+                "content": [{"type": "text", "text": text}],
+                "isError": is_error,
+            },
+        }
+
+    return {
+        "jsonrpc": "2.0",
+        "id": req_id,
+        "error": {"code": -32601, "message": f"Method not found: {method}"},
+    }
+
+
+def main(_argv: list[str] | None = None) -> int:
+    for line in sys.stdin:
+        raw = line.strip()
+        if not raw:
+            continue
+        try:
+            msg = json.loads(raw)
+        except json.JSONDecodeError:
+            err = {
+                "jsonrpc": "2.0",
+                "id": None,
+                "error": {"code": -32700, "message": "Parse error"},
+            }
+            sys.stdout.write(json.dumps(err) + "\n")
+            sys.stdout.flush()
+            continue
+        if not isinstance(msg, dict):
+            continue
+        resp = handle_message(msg)
+        if resp is not None:
+            sys.stdout.write(json.dumps(resp) + "\n")
+            sys.stdout.flush()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -8,13 +8,17 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.12"]
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up Python
+      - name: Set up Python ${{ matrix.python-version }}
         uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: ${{ matrix.python-version }}
 
       - name: Install ffmpeg, yt-dlp, and pytest
         run: |
@@ -22,8 +26,23 @@ jobs:
           sudo apt-get install -y -qq ffmpeg
           python3 -m pip install -q yt-dlp pytest
 
+      - name: Syntax checks
+        run: |
+          bash -n install.sh
+          python3 -m py_compile scripts/*.py tests/*.py
+
       - name: Run health checkup
         run: python3 scripts/doctor.py --json
 
       - name: Run test suite
         run: python3 -m pytest -v
+
+      - name: Smoke test installer and packaging
+        run: |
+          ./install.sh --dir /tmp/ci-uva-install --no-doctor
+          test -f /tmp/ci-uva-install/SKILL.md
+          test -f /tmp/ci-uva-install/AGENTS.md
+          test -f /tmp/ci-uva-install/scripts/mcp_server.py
+          python3 -m pip install --no-deps .
+          uva doctor --json > /dev/null
+          rm -rf /tmp/ci-uva-install

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unit tests for scripts/ytdlp_fetch.py."""
+"""Unit tests for scripts/ytdlp_fetch.py (v2.0)."""
 from __future__ import annotations
 
 import json
@@ -13,6 +13,13 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 
 import ytdlp_fetch  # noqa: E402
+
+
+def test_normalize_url_expands_shorthand() -> None:
+    assert ytdlp_fetch.normalize_url("ytdlp:iufG3-wrFHA") == "https://www.youtube.com/watch?v=iufG3-wrFHA"
+    assert ytdlp_fetch.normalize_url("https://vimeo.com/12345") == "https://vimeo.com/12345"
+    with pytest.raises(ValueError):
+        ytdlp_fetch.normalize_url("ytdlp:")
 
 
 def test_section_arg_parsing_and_validation() -> None:
@@ -63,6 +70,48 @@ def test_download_command_variants() -> None:
     assert "wav" in cmd_audio
 
 
+def test_locate_downloaded_ignores_na_and_sidecars(tmp_path: Path) -> None:
+    (tmp_path / "demo.srt").write_text("sub")
+    (tmp_path / "demo.json").write_text("{}")
+    media = tmp_path / "demo.mp4"
+    media.write_bytes(b"mp4")
+    found = ytdlp_fetch._locate_downloaded_file("NA\n\n", tmp_path, "demo")
+    assert found == media.resolve()
+
+
+def test_subs_scoping_ignores_unrelated_existing_files(tmp_path: Path, capsys) -> None:
+    (tmp_path / "old-unrelated.srt").write_text("old")
+    with mock.patch.object(ytdlp_fetch, "require_ytdlp", return_value="yt-dlp"), \
+         mock.patch("subprocess.run", return_value=mock.Mock(returncode=0, stdout="", stderr="")):
+        rc = ytdlp_fetch.main(["subs", "ytdlp:abc123", "--out-dir", str(tmp_path), "--json"])
+    assert rc == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["subtitles"] == []
+
+
+def test_parse_and_filter_rolling_vtt_transcript() -> None:
+    vtt = """WEBVTT
+
+00:00:01.000 --> 00:00:03.000
+<c>Hello</c> <00:00:01.500><c>world</c>
+
+00:00:03.000 --> 00:00:05.000
+Hello world welcome to space
+
+00:00:05.500 --> 00:00:08.000
+Seeing Earth from orbit is unreal
+"""
+    cues = ytdlp_fetch.parse_subtitle_cues(vtt)
+    assert len(cues) == 3
+    assert cues[0]["text"] == "Hello world"
+    assert cues[1]["text"] == "welcome to space"
+    assert cues[2]["timestamp"] == "00:05"
+
+    hits = ytdlp_fetch.filter_cues(cues, keyword="earth", context=0)
+    assert len(hits) == 1
+    assert hits[0]["text"] == "Seeing Earth from orbit is unreal"
+
+
 def test_get_logs_provenance_and_flags_standard_license(tmp_path: Path) -> None:
     fake_meta = {
         "id": "vid123",
@@ -89,7 +138,7 @@ def test_get_logs_provenance_and_flags_standard_license(tmp_path: Path) -> None:
     with mock.patch.object(ytdlp_fetch, "require_ytdlp", return_value="yt-dlp"), \
          mock.patch("subprocess.run", side_effect=fake_run):
         rc = ytdlp_fetch.main([
-            "get", "https://www.youtube.com/watch?v=vid123",
+            "get", "ytdlp:vid123",
             "--start", "00:00:05", "--end", "00:00:10",
             "--name", "demo",
             "--out-dir", str(out_dir),

@@ -9,16 +9,20 @@ Examples:
   assets.py sources
   assets.py search "drone shot of a city at night" --type video --orientation landscape --n 6
   assets.py search "apollo rocket launch" --source nasa,archive,wikimedia --type video
+  assets.py preview wikimedia:123456 --out work/thumb.jpg
   assets.py get pexels:123456 --out-dir broll/
+  assets.py cache --stats
 """
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import html
 import json
 import os
 import re
 import sys
+import time
 import urllib.parse
 from pathlib import Path
 from typing import Any
@@ -36,6 +40,8 @@ STOCK_ENV_VARS = {
 }
 
 KEYLESS_SOURCES = ("wikimedia", "nasa", "archive")
+CACHE_TTL_SECONDS = 86400  # 24 hours (keeps Pixabay compliance & avoids stale URLs)
+CACHE_MAX_ITEMS = 500
 
 
 def _strip_html(text: str | None) -> str:
@@ -215,13 +221,15 @@ def search_wikimedia(query: str, kind: str, n: int, orientation: str = "any") ->
         "photo": "filetype:bitmap",
         "audio": "filetype:audio",
     }[kind]
+    # Fetch extra candidates so pre-cap orientation filtering keeps up to n matching results
+    limit = min(50, max(n * 3, 15))
     params = {
         "action": "query",
         "format": "json",
         "generator": "search",
         "gsrnamespace": "6",
         "gsrsearch": f"{query} {filetype_clause}",
-        "gsrlimit": str(max(n * 2, 10)),
+        "gsrlimit": str(limit),
         "prop": "imageinfo",
         "iiprop": "url|size|mime|extmetadata",
         "iiurlwidth": "640",
@@ -245,12 +253,16 @@ def search_wikimedia(query: str, kind: str, n: int, orientation: str = "any") ->
         if kind == "audio" and not mime.startswith("audio/"):
             continue
 
+        w, h = info.get("width"), info.get("height")
+        orient = orientation_of(w, h)
+        if orientation != "any" and orient and orient != orientation:
+            continue
+
         ext = info.get("extmetadata") or {}
         lic_short = _strip_html((ext.get("LicenseShortName") or {}).get("value")) or "Wikimedia Commons (verify license)"
         artist = _strip_html((ext.get("Artist") or {}).get("value")) or "Wikimedia Commons contributor"
         if len(artist) > 80:
             artist = artist[:77] + "..."
-        w, h = info.get("width"), info.get("height")
         duration = info.get("duration")
         title = (page.get("title") or "").replace("File:", "")
         low_lic = lic_short.lower()
@@ -264,7 +276,7 @@ def search_wikimedia(query: str, kind: str, n: int, orientation: str = "any") ->
             "preview": info.get("thumburl") or url,
             "width": w,
             "height": h,
-            "orientation": orientation_of(w, h),
+            "orientation": orient,
             "duration": round(float(duration), 2) if duration else None,
             "page": info.get("descriptionurl") or f"https://commons.wikimedia.org/?curid={page_id}",
             "author": artist,
@@ -279,7 +291,8 @@ def search_wikimedia(query: str, kind: str, n: int, orientation: str = "any") ->
 def search_nasa(query: str, kind: str, n: int, orientation: str = "any") -> list[dict[str, Any]]:
     """Zero-key Public Domain search on the NASA Image and Video Library."""
     media_type = {"video": "video", "photo": "image", "audio": "audio"}[kind]
-    params = {"q": query, "media_type": media_type, "page_size": str(max(1, min(n, 20)))}
+    page_size = min(30, max(n * 2, 10))
+    params = {"q": query, "media_type": media_type, "page_size": str(page_size)}
     data = http_json(f"https://images-api.nasa.gov/search?{urllib.parse.urlencode(params)}")
     items = (data.get("collection") or {}).get("items") or []
     out: list[dict[str, Any]] = []
@@ -351,7 +364,7 @@ def search_archive(query: str, kind: str, n: int, orientation: str = "any") -> l
     params = {
         "q": q_expr,
         "fl[]": ["identifier", "title", "creator", "licenseurl", "runtime"],
-        "rows": str(max(1, min(n * 2, 16))),
+        "rows": str(max(1, min(n * 3, 24))),
         "page": "1",
         "output": "json",
     }
@@ -371,10 +384,13 @@ def search_archive(query: str, kind: str, n: int, orientation: str = "any") -> l
         chosen = _pick_archive_file(files, kind)
         if not chosen:
             continue
-        fname = chosen["name"]
-        file_url = f"https://archive.org/download/{urllib.parse.quote(str(ident))}/{urllib.parse.quote(fname)}"
         w = int(chosen["width"]) if str(chosen.get("width", "")).isdigit() else None
         h = int(chosen["height"]) if str(chosen.get("height", "")).isdigit() else None
+        orient = orientation_of(w, h)
+        if orientation != "any" and orient and orient != orientation:
+            continue
+        fname = chosen["name"]
+        file_url = f"https://archive.org/download/{urllib.parse.quote(str(ident))}/{urllib.parse.quote(fname)}"
         dur = None
         if chosen.get("length"):
             try:
@@ -394,7 +410,7 @@ def search_archive(query: str, kind: str, n: int, orientation: str = "any") -> l
             "preview": f"https://archive.org/services/img/{urllib.parse.quote(str(ident))}",
             "width": w,
             "height": h,
-            "orientation": orientation_of(w, h),
+            "orientation": orient,
             "duration": dur,
             "page": f"https://archive.org/details/{urllib.parse.quote(str(ident))}",
             "author": creator or "Internet Archive contributor",
@@ -418,7 +434,6 @@ def _pick_archive_file(files: list[dict[str, Any]], kind: str) -> dict[str, Any]
         pool = mp4s or fallback
         if not pool:
             return None
-        # Prefer medium/HD files under ~250MB for snappy agent downloads
         sized = []
         for f in pool:
             try:
@@ -499,20 +514,93 @@ def infer_extension(url: str, kind: str) -> str:
     return {"video": ".mp4", "photo": ".jpg", "audio": ".mp3"}[kind]
 
 
+def _prune_cache(data: dict[str, Any], now: float | None = None) -> dict[str, Any]:
+    now_ts = time.time() if now is None else now
+    cutoff = now_ts - CACHE_TTL_SECONDS
+    fresh: list[tuple[float, str, Any]] = []
+    for k, v in data.items():
+        if not isinstance(v, dict):
+            continue
+        cached_at = v.get("_cached_at")
+        if isinstance(cached_at, (int, float)):
+            if cached_at < cutoff:
+                continue
+            ts = float(cached_at)
+        else:
+            ts = now_ts
+        fresh.append((ts, k, v))
+    fresh.sort(key=lambda item: item[0], reverse=True)
+    return {k: v for _, k, v in fresh[:CACHE_MAX_ITEMS]}
+
+
+def cache_path() -> Path:
+    return cache_dir() / "search-cache.json"
+
+
 def load_cache() -> dict[str, Any]:
-    path = cache_dir() / "search-cache.json"
+    path = cache_path()
     if path.exists():
         try:
-            return json.loads(path.read_text(encoding="utf-8"))
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                return _prune_cache(raw)
         except (OSError, json.JSONDecodeError):
             return {}
     return {}
 
 
 def save_cache(data: dict[str, Any]) -> None:
-    path = cache_dir() / "search-cache.json"
+    path = cache_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, indent=1), encoding="utf-8")
+    pruned = _prune_cache(data)
+    path.write_text(json.dumps(pruned, indent=1), encoding="utf-8")
+
+
+def search_assets(
+    query: str,
+    *,
+    kind: str = "video",
+    source: str = "auto",
+    orientation: str = "any",
+    min_duration: float | None = None,
+    max_duration: float | None = None,
+    n: int = 6,
+) -> dict[str, Any]:
+    """Programmatic parallel search across active sources (used by CLI and MCP)."""
+    active, warnings = resolve_sources(source, kind)
+    if not active:
+        raise ValueError("No enabled sources for this query. " + " ".join(warnings))
+    per_source = max(1, min(n, 30))
+
+    results_by_source: dict[str, list[dict[str, Any]]] = {}
+    errors: list[str] = []
+
+    def _run_one(name: str) -> list[dict[str, Any]]:
+        return SOURCES[name](query, kind, per_source, orientation)
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(active))) as pool:
+        future_map = {pool.submit(_run_one, name): name for name in active}
+        for future in concurrent.futures.as_completed(future_map):
+            name = future_map[future]
+            try:
+                results_by_source[name] = future.result()
+            except Exception as exc:
+                errors.append(f"{name}: {exc}")
+                results_by_source[name] = []
+
+    # Preserve deterministic source ordering
+    hits = [h for name in active for h in results_by_source.get(name, [])]
+    hits = filter_hits(hits, orientation, min_duration, max_duration)
+
+    now_ts = time.time()
+    cache = load_cache()
+    for h in hits:
+        entry = dict(h)
+        entry["_cached_at"] = now_ts
+        cache[h["id"]] = entry
+    save_cache(cache)
+
+    return {"hits": hits, "sources": active, "warnings": warnings, "errors": errors}
 
 
 def cmd_sources(_args: argparse.Namespace) -> int:
@@ -536,32 +624,19 @@ def cmd_sources(_args: argparse.Namespace) -> int:
 
 
 def cmd_search(args: argparse.Namespace) -> int:
-    active, warnings = resolve_sources(args.source, args.type)
-    if not active:
-        raise ValueError("No enabled sources for this query. " + " ".join(warnings))
-    per_source = max(1, min(args.n, 30))
-    hits: list[dict[str, Any]] = []
-    errors: list[str] = []
-    for name in active:
-        try:
-            found = SOURCES[name](args.query, args.type, per_source, args.orientation)
-            hits.extend(found)
-        except Exception as exc:
-            errors.append(f"{name}: {exc}")
+    res = search_assets(
+        args.query,
+        kind=args.type,
+        source=args.source,
+        orientation=args.orientation,
+        min_duration=args.min_duration,
+        max_duration=args.max_duration,
+        n=args.n,
+    )
+    for msg in res["warnings"] + res["errors"]:
+        print(f"[note] {msg}", file=sys.stderr)
 
-    hits = filter_hits(hits, args.orientation, args.min_duration, args.max_duration)
-
-    # Note: Pixabay asks not to permanently cache raw search results beyond session lookup;
-    # keep cache small and scoped to recent lookup IDs.
-    cache = load_cache()
-    for h in hits:
-        cache[h["id"]] = h
-    save_cache(cache)
-
-    if warnings or errors:
-        for msg in warnings + errors:
-            print(f"[note] {msg}", file=sys.stderr)
-
+    hits = res["hits"]
     if args.pretty:
         if not hits:
             print("No matching assets found.")
@@ -576,11 +651,28 @@ def cmd_search(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_preview(args: argparse.Namespace) -> int:
+    cache = load_cache()
+    hit = cache.get(args.id)
+    if not hit:
+        raise ValueError(f"Unknown or expired asset id '{args.id}'. Run `assets.py search ...` first.")
+    preview_url = hit.get("preview")
+    if not preview_url:
+        raise ValueError(f"Asset '{args.id}' has no preview thumbnail URL.")
+    out_path = Path(args.out).expanduser().resolve()
+    http_download(preview_url, out_path)
+    if args.json:
+        print(json.dumps({"path": str(out_path), "id": hit["id"], "preview_url": preview_url}, indent=2))
+    else:
+        print(out_path)
+    return 0
+
+
 def cmd_get(args: argparse.Namespace) -> int:
     cache = load_cache()
     hit = cache.get(args.id)
     if not hit:
-        raise ValueError(f"Unknown asset id '{args.id}'. Run `assets.py search ...` first.")
+        raise ValueError(f"Unknown or expired asset id '{args.id}'. Run `assets.py search ...` first.")
     if hit["id"].startswith("unsplash:") and hit.get("download_location"):
         key = os.environ.get("UNSPLASH_ACCESS_KEY")
         if key:
@@ -612,13 +704,30 @@ def cmd_get(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_cache(args: argparse.Namespace) -> int:
+    path = cache_path()
+    if args.clear:
+        if path.exists():
+            path.unlink()
+        print(json.dumps({"cleared": True, "path": str(path)}, indent=2))
+        return 0
+    data = load_cache()
+    print(json.dumps({
+        "path": str(path),
+        "entries": len(data),
+        "ttl_seconds": CACHE_TTL_SECONDS,
+        "max_items": CACHE_MAX_ITEMS,
+    }, indent=2))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
 
     sub.add_parser("sources", help="List available asset sources and API key status")
 
-    s = sub.add_parser("search", help="Search across free stock and public-domain libraries")
+    s = sub.add_parser("search", help="Search across free stock and public-domain libraries in parallel")
     s.add_argument("query", help="Concrete visual search query")
     s.add_argument("--type", default="video", choices=["video", "photo", "audio"])
     s.add_argument("--source", default="auto", help="Comma-separated sources or 'auto' (default)")
@@ -628,12 +737,21 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--n", type=int, default=6, help="Max results per source (1-30)")
     s.add_argument("--pretty", action="store_true", help="Print compact human-readable table")
 
+    pv = sub.add_parser("preview", help="Download a lightweight preview thumbnail before fetching full media")
+    pv.add_argument("id", help="Asset ID returned by search")
+    pv.add_argument("--out", required=True, help="Output image path for the preview thumbnail")
+    pv.add_argument("--json", action="store_true", help="Print JSON result")
+
     g = sub.add_parser("get", help="Download a chosen asset by id from search")
     g.add_argument("id", help="Asset ID returned by search (e.g. pexels:123456, nasa:..., wikimedia:...)")
     g.add_argument("--out-dir", required=True, help="Directory to save downloaded media and SOURCES.md")
     g.add_argument("--name", default=None, help="Optional output filename stem")
     g.add_argument("--force", action="store_true", help="Re-download even if destination exists")
     g.add_argument("--json", action="store_true", help="Print JSON result")
+
+    c = sub.add_parser("cache", help="Inspect or clear the local search lookup cache")
+    c.add_argument("--clear", action="store_true", help="Delete all cached search entries")
+    c.add_argument("--stats", action="store_true", help="Show cache statistics (default)")
     return p
 
 
@@ -645,8 +763,12 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_sources(args)
         if args.cmd == "search":
             return cmd_search(args)
+        if args.cmd == "preview":
+            return cmd_preview(args)
         if args.cmd == "get":
             return cmd_get(args)
+        if args.cmd == "cache":
+            return cmd_cache(args)
         parser.error("Unknown command")
     except Exception as exc:
         print(f"Error: {exc}", file=sys.stderr)

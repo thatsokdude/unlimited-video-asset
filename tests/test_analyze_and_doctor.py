@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for scripts/analyze.py and scripts/doctor.py."""
+"""Tests for scripts/analyze.py and scripts/doctor.py (v2.0)."""
 from __future__ import annotations
 
 import json
@@ -16,15 +16,18 @@ def test_doctor_reports_ready_json() -> None:
     proc = subprocess.run([sys.executable, str(DOCTOR), "--json"], capture_output=True, text=True, check=True)
     report = json.loads(proc.stdout)
     assert report["ok"] is True
+    assert report["version"] == "2.0.0"
     assert report["binaries"]["ffmpeg"]["installed"] is True
     assert report["binaries"]["ffprobe"]["installed"] is True
     assert report["binaries"]["yt-dlp"]["installed"] is True
     assert "wikimedia" in report["sources"]["zero_key_ready"]
     assert all(report["ffmpeg_filters"].values())
+    assert report["mcp_server"]["ready"] is True
+    assert report["unified_cli"]["ready"] is True
+    assert isinstance(report["optional_filters"], dict)
 
 
-def test_analyze_probes_detects_scene_and_builds_contact_sheet(tmp_path: Path) -> None:
-    # Build a 6-second video with a stark blue->red scene change at t=3.0s
+def test_analyze_probes_detects_scene_builds_contact_sheet_and_emits_manifest(tmp_path: Path) -> None:
     part1 = tmp_path / "p1.mp4"
     part2 = tmp_path / "p2.mp4"
     combined = tmp_path / "sample.mp4"
@@ -50,10 +53,12 @@ def test_analyze_probes_detects_scene_and_builds_contact_sheet(tmp_path: Path) -
     ], check=True)
 
     sheet = tmp_path / "storyboard.jpg"
+    emitted = tmp_path / "edit.json"
     proc = subprocess.run([
         sys.executable, str(ANALYZE), str(combined),
         "--pacing", "fast",
         "--contact-sheet", str(sheet),
+        "--emit-manifest", str(emitted),
         "--cols", "3", "--rows", "2",
         "--json",
     ], capture_output=True, text=True, check=True)
@@ -68,3 +73,12 @@ def test_analyze_probes_detects_scene_and_builds_contact_sheet(tmp_path: Path) -
     assert any(2.5 <= cut <= 3.5 for cut in data["scene_cuts"])
     assert len(data["suggested_slots"]) >= 1
     assert sheet.is_file() and sheet.stat().st_size > 1000
+    assert emitted.is_file()
+    skel = json.loads(emitted.read_text())
+    assert skel["video"] == str(combined.resolve())
+    assert len(skel["cutaways"]) == len(data["suggested_slots"])
+    assert skel["cutaways"][0]["file"] == "REPLACE_WITH_ASSET_PATH"
+
+    # Existing manifest is protected unless --force is passed
+    fail = subprocess.run([sys.executable, str(ANALYZE), str(combined), "--emit-manifest", str(emitted)], capture_output=True)
+    assert fail.returncode != 0

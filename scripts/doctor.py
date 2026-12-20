@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Environment & dependency checkup for Unlimited Video Asset.
 
-Checks Python, ffmpeg, ffprobe, yt-dlp, required ffmpeg filters,
+Checks Python, ffmpeg, ffprobe, yt-dlp, required & optional ffmpeg filters,
 configured stock API keys (without printing values), zero-key sources,
-cache writability, and optional live network reachability.
+MCP server readiness, cache writability, and optional live network reachability.
 
 Examples:
   doctor.py
@@ -29,6 +29,7 @@ if str(SCRIPT_DIR) not in sys.path:
 from _common import USER_AGENT, cache_dir
 
 REQUIRED_FILTERS = ("overlay", "scale", "crop", "zoompan", "fade", "gblur", "amix", "silencedetect")
+OPTIONAL_FILTERS = ("drawtext", "afade", "aformat", "eq", "colorbalance", "hue", "adelay")
 STOCK_KEYS = {
     "pexels": "PEXELS_API_KEY",
     "pixabay": "PIXABAY_API_KEY",
@@ -52,20 +53,20 @@ def _cmd_version(binary: str, flag: str = "-version") -> str | None:
         return "installed (version check failed)"
 
 
-def _check_ffmpeg_filters() -> dict[str, bool]:
+def _list_ffmpeg_filters() -> set[str]:
     path = shutil.which("ffmpeg")
     if not path:
-        return {f: False for f in REQUIRED_FILTERS}
+        return set()
     try:
         out = subprocess.check_output([path, "-hide_banner", "-filters"], stderr=subprocess.STDOUT, text=True, timeout=10)
     except Exception:
-        return {f: False for f in REQUIRED_FILTERS}
+        return set()
     present = set()
     for line in out.splitlines():
         parts = line.strip().split()
         if len(parts) >= 2:
             present.add(parts[1])
-    return {f: (f in present) for f in REQUIRED_FILTERS}
+    return present
 
 
 def _check_cache_writable() -> tuple[bool, str]:
@@ -96,8 +97,12 @@ def run_checkup(check_network: bool = False) -> dict[str, Any]:
     ffmpeg_ver = _cmd_version("ffmpeg", "-version")
     ffprobe_ver = _cmd_version("ffprobe", "-version")
     ytdlp_ver = _cmd_version("yt-dlp", "--version")
-    filters = _check_ffmpeg_filters()
+    present_filters = _list_ffmpeg_filters()
+    filters = {f: (f in present_filters) for f in REQUIRED_FILTERS}
+    opt_filters = {f: (f in present_filters) for f in OPTIONAL_FILTERS}
     cache_ok, cache_info = _check_cache_writable()
+    mcp_ready = (SCRIPT_DIR / "mcp_server.py").is_file()
+    uva_ready = (SCRIPT_DIR / "uva.py").is_file()
 
     api_sources = {name: bool(os.environ.get(env)) for name, env in STOCK_KEYS.items()}
     keyless_sources = ["wikimedia", "nasa", "archive"]
@@ -112,6 +117,10 @@ def run_checkup(check_network: bool = False) -> dict[str, Any]:
             "Zero-key sources (wikimedia, nasa, archive) work immediately. "
             "Optionally export PEXELS_API_KEY, PIXABAY_API_KEY, or UNSPLASH_ACCESS_KEY for stock libraries."
         )
+    if ffmpeg_ver and not opt_filters["drawtext"]:
+        hints.append("Optional filter `drawtext` unavailable; cutaway credit burn-in will be skipped gracefully.")
+    if uva_ready:
+        hints.append("Use unified CLI: `python3 scripts/uva.py --help` (or `uva --help` after `pip install .`).")
 
     missing_filters = [k for k, v in filters.items() if not v]
     if ffmpeg_ver and missing_filters:
@@ -119,6 +128,7 @@ def run_checkup(check_network: bool = False) -> dict[str, Any]:
 
     report: dict[str, Any] = {
         "ok": bool(ffmpeg_ver and ffprobe_ver and cache_ok),
+        "version": "2.0.0",
         "python": sys.version.split()[0],
         "binaries": {
             "ffmpeg": {"installed": bool(ffmpeg_ver), "version": ffmpeg_ver},
@@ -126,6 +136,9 @@ def run_checkup(check_network: bool = False) -> dict[str, Any]:
             "yt-dlp": {"installed": bool(ytdlp_ver), "version": ytdlp_ver},
         },
         "ffmpeg_filters": filters,
+        "optional_filters": opt_filters,
+        "mcp_server": {"ready": mcp_ready, "path": str(SCRIPT_DIR / "mcp_server.py")},
+        "unified_cli": {"ready": uva_ready, "path": str(SCRIPT_DIR / "uva.py")},
         "sources": {
             "zero_key_ready": keyless_sources,
             "stock_api_keys_configured": api_sources,
@@ -143,17 +156,22 @@ def print_human(report: dict[str, Any]) -> None:
     def badge(ok: bool) -> str:
         return "OK  " if ok else "MISS"
 
-    print("Unlimited Video Asset — Environment Checkup")
-    print("=" * 45)
-    print(f"[OK  ] Python:  {report['python']}")
+    print(f"Unlimited Video Asset v{report['version']} — Environment Checkup")
+    print("=" * 52)
+    print(f"[OK  ] Python:   {report['python']}")
     for name, info in report["binaries"].items():
         status = badge(info["installed"])
         detail = info["version"] or "not found"
-        print(f"[{status}] {name:<8} {detail}")
+        print(f"[{status}] {name:<9} {detail}")
 
     missing_f = [k for k, v in report["ffmpeg_filters"].items() if not v]
-    print(f"[{badge(not missing_f)}] Filters: {'all required filters ready' if not missing_f else 'missing: ' + ', '.join(missing_f)}")
-    print(f"[{badge(report['cache']['writable'])}] Cache:   {report['cache']['path']}")
+    print(f"[{badge(not missing_f)}] Filters:  {'all required filters ready' if not missing_f else 'missing: ' + ', '.join(missing_f)}")
+    opt_ready = [k for k, v in report["optional_filters"].items() if v]
+    opt_miss = [k for k, v in report["optional_filters"].items() if not v]
+    opt_summary = f"{len(opt_ready)}/{len(report['optional_filters'])} ready" + (f" (missing: {', '.join(opt_miss)})" if opt_miss else "")
+    print(f"[{badge(not opt_miss)}] Optional: {opt_summary}")
+    print(f"[{badge(report['mcp_server']['ready'])}] MCP:      {report['mcp_server']['path']}")
+    print(f"[{badge(report['cache']['writable'])}] Cache:    {report['cache']['path']}")
 
     print("\nAsset Sources:")
     print(f"  Zero-key ready: {', '.join(report['sources']['zero_key_ready'])}")
