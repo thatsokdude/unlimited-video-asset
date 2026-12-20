@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
+import subprocess
 import time
 import urllib.error
 import urllib.request
@@ -12,7 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-USER_AGENT = "unlimited-video-asset/2.0 (+https://github.com/thatsokdude/unlimited-video-asset)"
+USER_AGENT = "unlimited-video-asset/2.1"
 RETRYABLE_STATUS_CODES = {429, 500, 502, 503, 504}
 DEFAULT_MAX_RETRIES = 3
 
@@ -78,13 +80,15 @@ def http_json(
     raise last_exc or RuntimeError(f"Failed fetching {url}")
 
 
-def http_download(
+def http_download_checked(
     url: str,
     dest: Path,
+    *,
     headers: dict[str, str] | None = None,
     timeout: int = 120,
     max_retries: int = DEFAULT_MAX_RETRIES,
-) -> Path:
+    reject_html: bool = False,
+) -> tuple[Path, str]:
     dest = Path(dest).resolve()
     dest.parent.mkdir(parents=True, exist_ok=True)
     part = dest.with_name(dest.name + ".part")
@@ -96,14 +100,23 @@ def http_download(
     for attempt in range(attempts):
         req = urllib.request.Request(url, headers=req_headers)
         try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp, part.open("wb") as fh:
-                while True:
-                    chunk = resp.read(65536)
-                    if not chunk:
-                        break
-                    fh.write(chunk)
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                content_type = (resp.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+                if reject_html and content_type in ("text/html", "application/xhtml+xml"):
+                    raise ValueError(
+                        "URL returned HTML instead of a direct media file; use yt-dlp / `uva download` for webpages."
+                    )
+                with part.open("wb") as fh:
+                    while True:
+                        chunk = resp.read(65536)
+                        if not chunk:
+                            break
+                        fh.write(chunk)
             part.replace(dest)
-            return dest
+            return dest, content_type
+        except ValueError:
+            _cleanup_part(part)
+            raise
         except urllib.error.HTTPError as exc:
             _cleanup_part(part)
             retry_after = exc.headers.get("Retry-After") if exc.headers else None
@@ -122,7 +135,18 @@ def http_download(
             _cleanup_part(part)
             raise
 
-    return dest
+    return dest, ""
+
+
+def http_download(
+    url: str,
+    dest: Path,
+    headers: dict[str, str] | None = None,
+    timeout: int = 120,
+    max_retries: int = DEFAULT_MAX_RETRIES,
+) -> Path:
+    path, _ = http_download_checked(url, dest, headers=headers, timeout=timeout, max_retries=max_retries)
+    return path
 
 
 def _cleanup_part(part: Path) -> None:
@@ -415,3 +439,50 @@ def format_credits(sources_dir: Path, fmt: str = "youtube") -> str:
         return "\n".join(lines)
 
     raise ValueError(f"Unsupported credits format '{fmt}'. Valid: youtube, markdown, json")
+
+
+def probe_media_summary(path: Path) -> dict[str, Any]:
+    """Return compact ffprobe metadata for a downloaded asset, falling back cleanly."""
+    path = Path(path)
+    summary: dict[str, Any] = {}
+    if path.is_file():
+        summary["filesize_bytes"] = path.stat().st_size
+    ffprobe_bin = shutil.which("ffprobe")
+    if not ffprobe_bin or not path.is_file():
+        return summary
+    try:
+        raw = subprocess.check_output(
+            [
+                ffprobe_bin,
+                "-v",
+                "error",
+                "-show_entries",
+                "format=duration:stream=codec_type,codec_name,width,height,duration:stream_tags=rotate,DURATION:stream_side_data=rotation",
+                "-of",
+                "json",
+                str(path),
+            ],
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=15,
+        )
+        data = json.loads(raw)
+        streams = data.get("streams") or []
+        vstream = next((s for s in streams if s.get("codec_type") == "video"), None)
+        astream = next((s for s in streams if s.get("codec_type") == "audio"), None)
+        dur = extract_duration(data)
+        summary["has_video"] = vstream is not None
+        summary["has_audio"] = astream is not None
+        if vstream:
+            w, h, _ = display_dimensions(vstream)
+            summary["width"] = w
+            summary["height"] = h
+            summary["orientation"] = orientation_of(w, h)
+            summary["video_codec"] = vstream.get("codec_name")
+        if astream:
+            summary["audio_codec"] = astream.get("codec_name")
+        if dur is not None:
+            summary["duration"] = round(dur, 3)
+    except Exception:
+        pass
+    return summary

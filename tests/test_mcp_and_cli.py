@@ -65,15 +65,20 @@ def test_mcp_server_initialize_tools_list_and_calls(tmp_path: Path) -> None:
     assert by_id[1]["result"]["serverInfo"]["name"] == "unlimited-video-asset"
     assert by_id[2]["result"] == {}
     tool_names = {t["name"] for t in by_id[3]["result"]["tools"]}
-    assert len(tool_names) == 12
-    assert {"doctor_checkup", "analyze_video", "search_assets", "ytdlp_transcript", "assemble_cutaways", "format_credits"} <= tool_names
+    assert len(tool_names) == 16
+    assert {
+        "doctor_checkup", "analyze_video", "search_assets", "fetch_direct_url",
+        "universal_download", "ytdlp_formats", "ytdlp_transcript", "ytdlp_batch",
+        "assemble_cutaways", "format_credits",
+    } <= tool_names
 
     doc = json.loads(by_id[4]["result"]["content"][0]["text"])
     assert doc["ok"] is True
     assert by_id[4]["result"]["isError"] is False
 
     srcs = json.loads(by_id[5]["result"]["content"][0]["text"])
-    assert any(s["source"] == "wikimedia" and s["ready"] for s in srcs)
+    assert len(srcs) == 10
+    assert any(s["source"] == "artic" and s["ready"] for s in srcs)
 
     analysis = json.loads(by_id[6]["result"]["content"][0]["text"])
     assert analysis["width"] == 160
@@ -90,7 +95,7 @@ def test_unified_uva_cli_commands(tmp_path: Path) -> None:
     assert json.loads(doc.stdout)["ok"] is True
 
     srcs = subprocess.run([sys.executable, str(UVA_CLI), "sources"], capture_output=True, text=True, check=True)
-    assert len(json.loads(srcs.stdout)) == 6
+    assert len(json.loads(srcs.stdout)) == 10
 
     broll = tmp_path / "broll"
     broll.mkdir()
@@ -99,6 +104,16 @@ def test_unified_uva_cli_commands(tmp_path: Path) -> None:
     ]))
     cred = subprocess.run([sys.executable, str(UVA_CLI), "credits", str(broll), "--format", "markdown"], capture_output=True, text=True, check=True)
     assert "Alice" in cred.stdout and "Waves" in cred.stdout
+
+    # uva reframe works on local clips
+    src = tmp_path / "src.mp4"
+    out = tmp_path / "vert.mp4"
+    subprocess.run([
+        "ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=blue:size=160x90:rate=15",
+        "-t", "0.5", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(src),
+    ], check=True)
+    subprocess.run([sys.executable, str(UVA_CLI), "reframe", str(src), "--out", str(out), "--aspect", "9:16"], check=True, capture_output=True)
+    assert out.is_file()
 
 
 def test_install_sh_safety_guards_mcp_config_and_uninstall(tmp_path: Path) -> None:

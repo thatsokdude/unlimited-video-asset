@@ -34,11 +34,15 @@ STOCK_KEYS = {
     "pexels": "PEXELS_API_KEY",
     "pixabay": "PIXABAY_API_KEY",
     "unsplash": "UNSPLASH_ACCESS_KEY",
+    "freesound": "FREESOUND_API_KEY",
+    "giphy": "GIPHY_API_KEY",
 }
 NETWORK_PROBES = {
     "wikimedia": "https://commons.wikimedia.org/w/api.php?action=query&meta=siteinfo&format=json",
     "nasa": "https://images-api.nasa.gov/search?q=earth&page_size=1",
     "archive": "https://archive.org/advancedsearch.php?q=nasa&rows=1&output=json",
+    "artic": "https://api.artic.edu/api/v1/artworks/search?q=ocean&limit=1",
+    "cleveland": "https://openaccess-api.clevelandart.org/api/artworks/?q=ocean&has_image=1&cc0=1&limit=1",
 }
 
 
@@ -105,17 +109,17 @@ def run_checkup(check_network: bool = False) -> dict[str, Any]:
     uva_ready = (SCRIPT_DIR / "uva.py").is_file()
 
     api_sources = {name: bool(os.environ.get(env)) for name, env in STOCK_KEYS.items()}
-    keyless_sources = ["wikimedia", "nasa", "archive"]
+    keyless_sources = ["wikimedia", "nasa", "archive", "artic", "cleveland"]
 
     hints: list[str] = []
     if not ffmpeg_ver or not ffprobe_ver:
         hints.append("Install ffmpeg/ffprobe: `brew install ffmpeg` (macOS) or `sudo apt-get install ffmpeg` (Debian/Ubuntu).")
     if not ytdlp_ver:
-        hints.append("Install yt-dlp for YouTube/web clipping: `pip install -U yt-dlp` or `brew install yt-dlp`.")
+        hints.append("Install yt-dlp for YouTube/Instagram/TikTok/web clipping: `pip install -U yt-dlp` or `brew install yt-dlp`.")
     if not any(api_sources.values()):
         hints.append(
-            "Zero-key sources (wikimedia, nasa, archive) work immediately. "
-            "Optionally export PEXELS_API_KEY, PIXABAY_API_KEY, or UNSPLASH_ACCESS_KEY for stock libraries."
+            "All 5 zero-key sources (wikimedia, nasa, archive, artic, cleveland) work immediately. "
+            "Optionally export PEXELS_API_KEY, PIXABAY_API_KEY, UNSPLASH_ACCESS_KEY, FREESOUND_API_KEY, or GIPHY_API_KEY."
         )
     if ffmpeg_ver and not opt_filters["drawtext"]:
         hints.append("Optional filter `drawtext` unavailable; cutaway credit burn-in will be skipped gracefully.")
@@ -128,7 +132,7 @@ def run_checkup(check_network: bool = False) -> dict[str, Any]:
 
     report: dict[str, Any] = {
         "ok": bool(ffmpeg_ver and ffprobe_ver and cache_ok),
-        "version": "2.0.0",
+        "version": "2.1.0",
         "python": sys.version.split()[0],
         "binaries": {
             "ffmpeg": {"installed": bool(ffmpeg_ver), "version": ffmpeg_ver},

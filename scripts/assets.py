@@ -1,17 +1,26 @@
 #!/usr/bin/env python3
-"""Unified multi-source B-roll & asset search + downloader.
+"""Unified 10-source free asset search, preview, direct URL & batch downloader.
 
-Works with ZERO API keys via Wikimedia Commons, Internet Archive, and NASA,
-and automatically unlocks Pexels, Pixabay, and Unsplash when optional free
-API keys are present in the environment.
+Works with ZERO API keys across 5 open-access archives:
+  - Wikimedia Commons (video, photo, audio)
+  - NASA Image & Video Library (video, photo, audio)
+  - Internet Archive (video, photo, audio — CC / Public Domain)
+  - Art Institute of Chicago (photo — CC0 Public Domain via IIIF)
+  - Cleveland Museum of Art (photo — CC0 Public Domain)
+
+Automatically unlocks 5 more libraries when optional free API keys are set:
+  - Pexels (PEXELS_API_KEY — video, photo)
+  - Pixabay (PIXABAY_API_KEY — video, photo)
+  - Unsplash (UNSPLASH_ACCESS_KEY — photo)
+  - Freesound (FREESOUND_API_KEY — audio SFX / foley / ambiences)
+  - Giphy (GIPHY_API_KEY — MP4 reaction clips / loops)
 
 Examples:
   assets.py sources
-  assets.py search "drone shot of a city at night" --type video --orientation landscape --n 6
-  assets.py search "apollo rocket launch" --source nasa,archive,wikimedia --type video
-  assets.py preview wikimedia:123456 --out work/thumb.jpg
-  assets.py get pexels:123456 --out-dir broll/
-  assets.py cache --stats
+  assets.py search "ocean waves" --type video --orientation landscape --n 6 --pretty
+  assets.py search "vintage ocean" --type photo --source artic,cleveland,archive --n 4 --pretty
+  assets.py fetch-url "https://example.com/clip.mp4" --out-dir broll/ --json
+  assets.py batch-get nasa:NHQ_001 wikimedia:42 --out-dir broll/ --json
 """
 from __future__ import annotations
 
@@ -22,6 +31,7 @@ import json
 import os
 import re
 import sys
+import threading
 import time
 import urllib.parse
 from pathlib import Path
@@ -31,23 +41,62 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from _common import cache_dir, http_download, http_json, orientation_of, record_source, safe_slug
+from _common import (
+    cache_dir,
+    http_download,
+    http_download_checked,
+    http_json,
+    orientation_of,
+    probe_media_summary,
+    record_source,
+    safe_slug,
+)
 
 STOCK_ENV_VARS = {
     "pexels": "PEXELS_API_KEY",
     "pixabay": "PIXABAY_API_KEY",
     "unsplash": "UNSPLASH_ACCESS_KEY",
+    "freesound": "FREESOUND_API_KEY",
+    "giphy": "GIPHY_API_KEY",
 }
 
-KEYLESS_SOURCES = ("wikimedia", "nasa", "archive")
-CACHE_TTL_SECONDS = 86400  # 24 hours (keeps Pixabay compliance & avoids stale URLs)
+KEYLESS_SOURCES = ("wikimedia", "nasa", "archive", "artic", "cleveland")
+CACHE_TTL_SECONDS = 86400  # 24 hours
 CACHE_MAX_ITEMS = 500
+_SOURCES_LOCK = threading.Lock()
+
+CONTENT_TYPE_EXTS = {
+    "video/mp4": ".mp4",
+    "video/webm": ".webm",
+    "video/quicktime": ".mov",
+    "video/ogg": ".ogv",
+    "image/jpeg": ".jpg",
+    "image/jpg": ".jpg",
+    "image/png": ".png",
+    "image/webp": ".webp",
+    "image/gif": ".gif",
+    "audio/mpeg": ".mp3",
+    "audio/mp3": ".mp3",
+    "audio/wav": ".wav",
+    "audio/x-wav": ".wav",
+    "audio/ogg": ".ogg",
+    "audio/mp4": ".m4a",
+}
+
+MEDIA_EXTS = (".mp4", ".webm", ".mov", ".ogv", ".mkv", ".jpg", ".jpeg", ".png", ".webp", ".gif", ".mp3", ".wav", ".ogg", ".m4a")
 
 
 def _strip_html(text: str | None) -> str:
     if not text:
         return ""
     return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", "", str(text)))).strip()
+
+
+def _is_open_license(text: str | None) -> bool:
+    if not text:
+        return False
+    low = text.lower()
+    return any(tok in low for tok in ("cc0", "cc by", "cc-by", "creative commons", "public domain", "unlicense", "pexels", "pixabay", "unsplash"))
 
 
 def _best_video(files: list[dict[str, Any]], key_w: str, key_link: str) -> tuple[str | None, int | None, int | None]:
@@ -214,6 +263,95 @@ def search_unsplash(query: str, kind: str, n: int, orientation: str = "any") -> 
     return out
 
 
+def search_freesound(query: str, kind: str, n: int, orientation: str = "any") -> list[dict[str, Any]]:
+    """Optional-key SFX, foley, and ambient audio search via Freesound API v2."""
+    key = os.environ.get("FREESOUND_API_KEY")
+    if not key or kind != "audio":
+        return []
+    params = {
+        "query": query,
+        "fields": "id,name,username,duration,license,url,previews",
+        "page_size": str(max(1, min(n, 30))),
+    }
+    data = http_json(
+        f"https://freesound.org/apiv2/search/text/?{urllib.parse.urlencode(params)}",
+        {"Authorization": f"Token {key}"},
+    )
+    out: list[dict[str, Any]] = []
+    for item in data.get("results", [])[:n]:
+        previews = item.get("previews") or {}
+        mp3_url = previews.get("preview-hq-mp3") or previews.get("preview-lq-mp3")
+        if not mp3_url:
+            continue
+        lic = item.get("license") or "Freesound Creative Commons"
+        out.append({
+            "id": f"freesound:{item['id']}",
+            "source": "Freesound",
+            "kind": "audio",
+            "title": item.get("name") or f"freesound-{item['id']}",
+            "url": mp3_url,
+            "preview": mp3_url,
+            "width": None,
+            "height": None,
+            "orientation": None,
+            "duration": round(float(item["duration"]), 2) if item.get("duration") else None,
+            "page": item.get("url") or f"https://freesound.org/s/{item['id']}/",
+            "author": item.get("username") or "Freesound contributor",
+            "license": str(lic),
+            "needs_license_review": not _is_open_license(str(lic)),
+        })
+    return out
+
+
+def search_giphy(query: str, kind: str, n: int, orientation: str = "any") -> list[dict[str, Any]]:
+    """Optional-key MP4 reaction clips & loops via Giphy API."""
+    key = os.environ.get("GIPHY_API_KEY")
+    if not key or kind != "video":
+        return []
+    params = {
+        "api_key": key,
+        "q": query,
+        "limit": str(max(1, min(n, 25))),
+        "rating": "g",
+    }
+    data = http_json(f"https://api.giphy.com/v1/gifs/search?{urllib.parse.urlencode(params)}")
+    out: list[dict[str, Any]] = []
+    for item in data.get("data", []):
+        images = item.get("images") or {}
+        orig_mp4 = images.get("original_mp4") or {}
+        orig = images.get("original") or {}
+        mp4_url = orig_mp4.get("mp4") or orig.get("mp4")
+        if not mp4_url:
+            continue
+        raw_w = orig_mp4.get("width") or orig.get("width")
+        raw_h = orig_mp4.get("height") or orig.get("height")
+        w = int(raw_w) if str(raw_w).isdigit() else None
+        h = int(raw_h) if str(raw_h).isdigit() else None
+        orient = orientation_of(w, h)
+        if orientation != "any" and orient and orient != orientation:
+            continue
+        preview = (images.get("fixed_width_small_still") or {}).get("url") or (images.get("original_still") or {}).get("url")
+        out.append({
+            "id": f"giphy:{item['id']}",
+            "source": "Giphy",
+            "kind": "video",
+            "title": item.get("title") or item["id"],
+            "url": mp4_url,
+            "preview": preview,
+            "width": w,
+            "height": h,
+            "orientation": orient,
+            "duration": None,
+            "page": item.get("url") or "",
+            "author": item.get("username") or "Giphy contributor",
+            "license": "Giphy Terms — verify commercial rights",
+            "needs_license_review": True,
+        })
+        if len(out) >= n:
+            break
+    return out
+
+
 def search_wikimedia(query: str, kind: str, n: int, orientation: str = "any") -> list[dict[str, Any]]:
     """Zero-key Creative Commons / Public Domain search on Wikimedia Commons."""
     filetype_clause = {
@@ -221,7 +359,6 @@ def search_wikimedia(query: str, kind: str, n: int, orientation: str = "any") ->
         "photo": "filetype:bitmap",
         "audio": "filetype:audio",
     }[kind]
-    # Fetch extra candidates so pre-cap orientation filtering keeps up to n matching results
     limit = min(50, max(n * 3, 15))
     params = {
         "action": "query",
@@ -356,10 +493,8 @@ def _pick_nasa_asset(urls: list[str], kind: str) -> str | None:
 
 
 def search_archive(query: str, kind: str, n: int, orientation: str = "any") -> list[dict[str, Any]]:
-    """Zero-key Public Domain & Creative Commons search on Internet Archive."""
-    if kind == "photo":
-        return []
-    mediatype = "movies" if kind == "video" else "audio"
+    """Zero-key Public Domain & Creative Commons search on Internet Archive (video, photo, audio)."""
+    mediatype = {"video": "movies", "photo": "image", "audio": "audio"}[kind]
     q_expr = f'({query}) AND mediatype:{mediatype} AND (licenseurl:*creativecommons* OR licenseurl:*publicdomain*)'
     params = {
         "q": q_expr,
@@ -443,17 +578,149 @@ def _pick_archive_file(files: list[dict[str, Any]], kind: str) -> dict[str, Any]
             sized.append((sz, f))
         reasonable = [pair for pair in sized if 0 < pair[0] <= 250 * 1024 * 1024]
         return max(reasonable or sized, key=lambda pair: pair[0])[1]
+
+    if kind == "photo":
+        imgs = []
+        for f in files:
+            if not isinstance(f, dict):
+                continue
+            name = str(f.get("name", "")).lower()
+            if not name.endswith((".jpg", ".jpeg", ".png")):
+                continue
+            if "_thumb" in name or "__ia_thumb" in name or name.endswith(".gif"):
+                continue
+            try:
+                sz = int(f.get("size", 0))
+            except (TypeError, ValueError):
+                sz = 0
+            imgs.append((sz, f))
+        if not imgs:
+            return None
+        reasonable = [pair for pair in imgs if 0 < pair[0] <= 50 * 1024 * 1024]
+        return max(reasonable or imgs, key=lambda pair: pair[0])[1]
+
     auds = [f for f in files if isinstance(f, dict) and str(f.get("name", "")).lower().endswith((".mp3", ".wav", ".ogg"))]
     return auds[0] if auds else None
+
+
+def search_artic(query: str, kind: str, n: int, orientation: str = "any") -> list[dict[str, Any]]:
+    """Zero-key CC0 Public Domain photo search via Art Institute of Chicago Open Access API."""
+    if kind != "photo":
+        return []
+    params = {
+        "q": query,
+        "query[term][is_public_domain]": "true",
+        "fields": "id,title,image_id,artist_display,is_public_domain,thumbnail",
+        "limit": str(min(30, max(n * 2, 10))),
+    }
+    data = http_json(f"https://api.artic.edu/api/v1/artworks/search?{urllib.parse.urlencode(params)}")
+    iiif = ((data.get("config") or {}).get("iiif_url") or "https://www.artic.edu/iiif/2").rstrip("/")
+    out: list[dict[str, Any]] = []
+    for item in data.get("data") or []:
+        if not item.get("is_public_domain") or not item.get("image_id"):
+            continue
+        thumb = item.get("thumbnail") or {}
+        w, h = thumb.get("width"), thumb.get("height")
+        orient = orientation_of(w, h)
+        if orientation != "any" and orient and orient != orientation:
+            continue
+        img_id = item["image_id"]
+        art_id = item["id"]
+        out.append({
+            "id": f"artic:{art_id}",
+            "source": "Art Institute of Chicago",
+            "kind": "photo",
+            "title": item.get("title") or f"artwork-{art_id}",
+            "url": f"{iiif}/{img_id}/full/843,/0/default.jpg",
+            "preview": f"{iiif}/{img_id}/full/400,/0/default.jpg",
+            "width": w,
+            "height": h,
+            "orientation": orient,
+            "duration": None,
+            "page": f"https://www.artic.edu/artworks/{art_id}",
+            "author": item.get("artist_display") or "Art Institute of Chicago",
+            "license": "CC0 Public Domain (Art Institute of Chicago)",
+            "needs_license_review": False,
+        })
+        if len(out) >= n:
+            break
+    return out
+
+
+def search_cleveland(query: str, kind: str, n: int, orientation: str = "any") -> list[dict[str, Any]]:
+    """Zero-key CC0 Public Domain photo search via Cleveland Museum of Art Open Access API."""
+    if kind != "photo":
+        return []
+    params = {
+        "q": query,
+        "has_image": "1",
+        "cc0": "1",
+        "limit": str(min(30, max(n * 2, 10))),
+    }
+    data = http_json(f"https://openaccess-api.clevelandart.org/api/artworks/?{urllib.parse.urlencode(params)}")
+    out: list[dict[str, Any]] = []
+    for item in data.get("data") or []:
+        images = item.get("images") or {}
+        img_print = images.get("print") or {}
+        img_web = images.get("web") or {}
+        dl_url = img_print.get("url") or img_web.get("url")
+        if not dl_url:
+            continue
+        raw_w = img_print.get("width") or img_web.get("width")
+        raw_h = img_print.get("height") or img_web.get("height")
+        w = int(raw_w) if str(raw_w).isdigit() else None
+        h = int(raw_h) if str(raw_h).isdigit() else None
+        orient = orientation_of(w, h)
+        if orientation != "any" and orient and orient != orientation:
+            continue
+        creators = [c.get("description") for c in (item.get("creators") or []) if isinstance(c, dict) and c.get("description")]
+        author = ", ".join(creators) if creators else "Cleveland Museum of Art"
+        art_id = item.get("id")
+        out.append({
+            "id": f"cleveland:{art_id}",
+            "source": "Cleveland Museum of Art",
+            "kind": "photo",
+            "title": item.get("title") or f"artwork-{art_id}",
+            "url": dl_url,
+            "preview": img_web.get("url") or dl_url,
+            "width": w,
+            "height": h,
+            "orientation": orient,
+            "duration": None,
+            "page": item.get("url") or f"https://www.clevelandart.org/art/{art_id}",
+            "author": author,
+            "license": "CC0 Public Domain (Cleveland Museum of Art)",
+            "needs_license_review": False,
+        })
+        if len(out) >= n:
+            break
+    return out
 
 
 SOURCES = {
     "pexels": search_pexels,
     "pixabay": search_pixabay,
     "unsplash": search_unsplash,
+    "freesound": search_freesound,
+    "giphy": search_giphy,
     "wikimedia": search_wikimedia,
     "nasa": search_nasa,
     "archive": search_archive,
+    "artic": search_artic,
+    "cleveland": search_cleveland,
+}
+
+SOURCE_TYPES = {
+    "pexels": ["video", "photo"],
+    "pixabay": ["video", "photo"],
+    "unsplash": ["photo"],
+    "freesound": ["audio"],
+    "giphy": ["video"],
+    "wikimedia": ["video", "photo", "audio"],
+    "nasa": ["video", "photo", "audio"],
+    "archive": ["video", "photo", "audio"],
+    "artic": ["photo"],
+    "cleveland": ["photo"],
 }
 
 
@@ -461,14 +728,8 @@ def resolve_sources(spec: str, kind: str) -> tuple[list[str], list[str]]:
     """Return (active_sources, warnings)."""
     warnings: list[str] = []
     if spec == "auto":
-        active = [name for name, env in STOCK_ENV_VARS.items() if os.environ.get(env)]
-        active.extend(KEYLESS_SOURCES)
-        if kind == "photo":
-            active = [s for s in active if s != "archive"]
-        elif kind == "video":
-            active = [s for s in active if s != "unsplash"]
-        elif kind == "audio":
-            active = [s for s in active if s in ("wikimedia", "nasa", "archive")]
+        active = [name for name, env in STOCK_ENV_VARS.items() if os.environ.get(env) and kind in SOURCE_TYPES[name]]
+        active.extend(name for name in KEYLESS_SOURCES if kind in SOURCE_TYPES[name])
         return active, warnings
 
     requested = [x.strip().lower() for x in spec.split(",") if x.strip()]
@@ -506,12 +767,16 @@ def filter_hits(
     return out
 
 
-def infer_extension(url: str, kind: str) -> str:
+def infer_extension(url: str, kind: str = "video", content_type: str = "") -> str:
     path = urllib.parse.urlparse(url).path.lower()
-    for ext in (".mp4", ".webm", ".mov", ".ogv", ".jpg", ".jpeg", ".png", ".webp", ".mp3", ".wav", ".ogg", ".m4a"):
+    for ext in MEDIA_EXTS:
         if path.endswith(ext):
             return ".jpg" if ext == ".jpeg" else ext
-    return {"video": ".mp4", "photo": ".jpg", "audio": ".mp3"}[kind]
+    if content_type:
+        ct = content_type.split(";", 1)[0].strip().lower()
+        if ct in CONTENT_TYPE_EXTS:
+            return CONTENT_TYPE_EXTS[ct]
+    return {"video": ".mp4", "photo": ".jpg", "audio": ".mp3"}.get(kind, ".bin")
 
 
 def _prune_cache(data: dict[str, Any], now: float | None = None) -> dict[str, Any]:
@@ -578,7 +843,7 @@ def search_assets(
     def _run_one(name: str) -> list[dict[str, Any]]:
         return SOURCES[name](query, kind, per_source, orientation)
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(active))) as pool:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(active))) as pool:
         future_map = {pool.submit(_run_one, name): name for name in active}
         for future in concurrent.futures.as_completed(future_map):
             name = future_map[future]
@@ -588,8 +853,18 @@ def search_assets(
                 errors.append(f"{name}: {exc}")
                 results_by_source[name] = []
 
-    # Preserve deterministic source ordering
-    hits = [h for name in active for h in results_by_source.get(name, [])]
+    # Preserve deterministic source order and deduplicate by URL
+    seen_urls: set[str] = set()
+    hits: list[dict[str, Any]] = []
+    for name in active:
+        for h in results_by_source.get(name, []):
+            u = h.get("url") or ""
+            if u and u in seen_urls:
+                continue
+            if u:
+                seen_urls.add(u)
+            hits.append(h)
+
     hits = filter_hits(hits, orientation, min_duration, max_duration)
 
     now_ts = time.time()
@@ -603,6 +878,101 @@ def search_assets(
     return {"hits": hits, "sources": active, "warnings": warnings, "errors": errors}
 
 
+def download_cached_asset(asset_id: str, out_dir: Path, *, name: str | None = None, force: bool = False) -> dict[str, Any]:
+    cache = load_cache()
+    hit = cache.get(asset_id)
+    if not hit:
+        raise ValueError(f"Unknown or expired asset id '{asset_id}'. Run `assets.py search ...` first.")
+    if hit["id"].startswith("unsplash:") and hit.get("download_location"):
+        key = os.environ.get("UNSPLASH_ACCESS_KEY")
+        if key:
+            http_json(hit["download_location"], {"Authorization": f"Client-ID {key}"})
+
+    out_dir = Path(out_dir).expanduser().resolve()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    ext = infer_extension(hit["url"], hit["kind"])
+    stem = safe_slug(name) if name else safe_slug(hit["id"].replace(":", "-"), max_len=64)
+    dest = out_dir / f"{stem}{ext}"
+    if not dest.exists() or force:
+        http_download(hit["url"], dest)
+
+    with _SOURCES_LOCK:
+        record_source(out_dir, {
+            "file": dest.name,
+            "id": hit["id"],
+            "source": hit.get("source") or hit["id"].split(":")[0].title(),
+            "title": hit.get("title", ""),
+            "author": hit.get("author", "Unknown"),
+            "page": hit.get("page", ""),
+            "license": hit.get("license", ""),
+            "needs_license_review": hit.get("needs_license_review", False),
+        })
+
+    return {
+        "path": str(dest),
+        "id": hit["id"],
+        "source": hit.get("source"),
+        "license": hit.get("license"),
+        "media": probe_media_summary(dest),
+    }
+
+
+def fetch_direct_url(
+    url: str,
+    out_dir: Path,
+    *,
+    name: str | None = None,
+    title: str | None = None,
+    author: str | None = None,
+    license_text: str | None = None,
+    force: bool = False,
+) -> dict[str, Any]:
+    """Download a direct internet media URL (rejecting HTML webpages) and record provenance."""
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme not in ("http", "https"):
+        raise ValueError(f"Unsupported URL scheme: {url}")
+
+    out_dir = Path(out_dir).expanduser().resolve()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    url_name = Path(parsed.path).name
+    stem = safe_slug(name) if name else safe_slug(Path(url_name).stem or parsed.netloc or "asset", max_len=64)
+    guessed_ext = infer_extension(url, kind="video")
+    temp_dest = out_dir / f"{stem}.dl_tmp"
+
+    _, content_type = http_download_checked(url, temp_dest, reject_html=True)
+    final_ext = infer_extension(url, kind="video", content_type=content_type)
+    if final_ext == ".mp4" and content_type and content_type not in CONTENT_TYPE_EXTS and guessed_ext != ".mp4":
+        final_ext = guessed_ext
+    dest = out_dir / f"{stem}{final_ext}"
+    if dest.exists() and not force:
+        temp_dest.unlink(missing_ok=True)
+        raise FileExistsError(f"Output already exists: {dest} (pass --force to overwrite)")
+    temp_dest.replace(dest)
+
+    lic = license_text or "Direct URL — verify license before publishing"
+    needs_review = not _is_open_license(license_text)
+    with _SOURCES_LOCK:
+        record_source(out_dir, {
+            "file": dest.name,
+            "id": f"url:{stem}",
+            "source": parsed.netloc or "Direct URL",
+            "title": title or url_name or stem,
+            "author": author or parsed.netloc or "Unknown",
+            "page": url,
+            "license": lic,
+            "needs_license_review": needs_review,
+        })
+
+    return {
+        "path": str(dest),
+        "url": url,
+        "content_type": content_type,
+        "license": lic,
+        "needs_license_review": needs_review,
+        "media": probe_media_summary(dest),
+    }
+
+
 def cmd_sources(_args: argparse.Namespace) -> int:
     rows = []
     for name in SOURCES:
@@ -612,12 +982,7 @@ def cmd_sources(_args: argparse.Namespace) -> int:
             "source": name,
             "auth": "zero-key" if not env else f"env:{env}",
             "ready": ready,
-            "types": (
-                ["photo"] if name == "unsplash"
-                else ["video", "audio"] if name == "archive"
-                else ["video", "photo"] if env
-                else ["video", "photo", "audio"]
-            ),
+            "types": SOURCE_TYPES[name],
         })
     print(json.dumps(rows, indent=2))
     return 0
@@ -644,7 +1009,7 @@ def cmd_search(args: argparse.Namespace) -> int:
         for h in hits:
             dur = f"{h['duration']}s" if h.get("duration") else "-"
             dim = f"{h['width']}x{h['height']}" if h.get("width") and h.get("height") else "-"
-            print(f"{h['id']:<28} {h['kind']:<6} {dim:<11} {dur:<7} {h['source']:<18} {h.get('title', '')[:45]}")
+            print(f"{h['id']:<28} {h['kind']:<6} {dim:<11} {dur:<7} {h['source']:<24} {h.get('title', '')[:42]}")
         return 0
 
     print(json.dumps(hits, indent=2))
@@ -669,38 +1034,55 @@ def cmd_preview(args: argparse.Namespace) -> int:
 
 
 def cmd_get(args: argparse.Namespace) -> int:
-    cache = load_cache()
-    hit = cache.get(args.id)
-    if not hit:
-        raise ValueError(f"Unknown or expired asset id '{args.id}'. Run `assets.py search ...` first.")
-    if hit["id"].startswith("unsplash:") and hit.get("download_location"):
-        key = os.environ.get("UNSPLASH_ACCESS_KEY")
-        if key:
-            http_json(hit["download_location"], {"Authorization": f"Client-ID {key}"})
-
-    out_dir = Path(args.out_dir).expanduser().resolve()
-    out_dir.mkdir(parents=True, exist_ok=True)
-    ext = infer_extension(hit["url"], hit["kind"])
-    stem = safe_slug(args.name) if args.name else safe_slug(hit["id"].replace(":", "-"), max_len=64)
-    dest = out_dir / f"{stem}{ext}"
-    if not dest.exists() or args.force:
-        http_download(hit["url"], dest)
-
-    record_source(out_dir, {
-        "file": dest.name,
-        "id": hit["id"],
-        "source": hit.get("source") or hit["id"].split(":")[0].title(),
-        "title": hit.get("title", ""),
-        "author": hit.get("author", "Unknown"),
-        "page": hit.get("page", ""),
-        "license": hit.get("license", ""),
-        "needs_license_review": hit.get("needs_license_review", False),
-    })
-
+    res = download_cached_asset(args.id, Path(args.out_dir), name=args.name, force=args.force)
     if args.json:
-        print(json.dumps({"path": str(dest), "id": hit["id"], "source": hit.get("source"), "license": hit.get("license")}, indent=2))
+        print(json.dumps(res, indent=2))
     else:
-        print(dest)
+        print(res["path"])
+    return 0
+
+
+def cmd_batch_get(args: argparse.Namespace) -> int:
+    out_dir = Path(args.out_dir)
+    downloaded: list[dict[str, Any]] = []
+    failed: list[dict[str, str]] = []
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, max(1, len(args.ids)))) as pool:
+        futs = {pool.submit(download_cached_asset, aid, out_dir, force=args.force): aid for aid in args.ids}
+        for fut in concurrent.futures.as_completed(futs):
+            aid = futs[fut]
+            try:
+                downloaded.append(fut.result())
+            except Exception as exc:
+                failed.append({"id": aid, "error": str(exc)})
+
+    result = {"downloaded": downloaded, "failed": failed}
+    if args.json:
+        print(json.dumps(result, indent=2))
+    else:
+        for d in downloaded:
+            print(d["path"])
+        for f in failed:
+            print(f"[failed] {f['id']}: {f['error']}", file=sys.stderr)
+    return 0 if downloaded else 1
+
+
+def cmd_fetch_url(args: argparse.Namespace) -> int:
+    res = fetch_direct_url(
+        args.url,
+        Path(args.out_dir),
+        name=args.name,
+        title=args.title,
+        author=args.author,
+        license_text=args.license,
+        force=args.force,
+    )
+    if args.json:
+        print(json.dumps(res, indent=2))
+    else:
+        print(res["path"])
+        if res["needs_license_review"]:
+            print(f"[license-warning] '{res['license']}'", file=sys.stderr)
     return 0
 
 
@@ -725,7 +1107,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
 
-    sub.add_parser("sources", help="List available asset sources and API key status")
+    sub.add_parser("sources", help="List all 10 asset sources and API key status")
 
     s = sub.add_parser("search", help="Search across free stock and public-domain libraries in parallel")
     s.add_argument("query", help="Concrete visual search query")
@@ -743,11 +1125,27 @@ def build_parser() -> argparse.ArgumentParser:
     pv.add_argument("--json", action="store_true", help="Print JSON result")
 
     g = sub.add_parser("get", help="Download a chosen asset by id from search")
-    g.add_argument("id", help="Asset ID returned by search (e.g. pexels:123456, nasa:..., wikimedia:...)")
+    g.add_argument("id", help="Asset ID returned by search (e.g. pexels:123456, nasa:..., artic:..., wikimedia:...)")
     g.add_argument("--out-dir", required=True, help="Directory to save downloaded media and SOURCES.md")
     g.add_argument("--name", default=None, help="Optional output filename stem")
     g.add_argument("--force", action="store_true", help="Re-download even if destination exists")
     g.add_argument("--json", action="store_true", help="Print JSON result")
+
+    bg = sub.add_parser("batch-get", help="Download multiple cached asset IDs in parallel")
+    bg.add_argument("ids", nargs="+", help="One or more asset IDs returned by search")
+    bg.add_argument("--out-dir", required=True)
+    bg.add_argument("--force", action="store_true")
+    bg.add_argument("--json", action="store_true")
+
+    fu = sub.add_parser("fetch-url", help="Download a direct media URL (video/photo/audio) with HTML guard")
+    fu.add_argument("url")
+    fu.add_argument("--out-dir", required=True)
+    fu.add_argument("--name", default=None)
+    fu.add_argument("--title", default=None)
+    fu.add_argument("--author", default=None)
+    fu.add_argument("--license", default=None)
+    fu.add_argument("--force", action="store_true")
+    fu.add_argument("--json", action="store_true")
 
     c = sub.add_parser("cache", help="Inspect or clear the local search lookup cache")
     c.add_argument("--clear", action="store_true", help="Delete all cached search entries")
@@ -767,6 +1165,10 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_preview(args)
         if args.cmd == "get":
             return cmd_get(args)
+        if args.cmd == "batch-get":
+            return cmd_batch_get(args)
+        if args.cmd == "fetch-url":
+            return cmd_fetch_url(args)
         if args.cmd == "cache":
             return cmd_cache(args)
         parser.error("Unknown command")

@@ -16,11 +16,11 @@ def test_doctor_reports_ready_json() -> None:
     proc = subprocess.run([sys.executable, str(DOCTOR), "--json"], capture_output=True, text=True, check=True)
     report = json.loads(proc.stdout)
     assert report["ok"] is True
-    assert report["version"] == "2.0.0"
+    assert report["version"] == "2.1.0"
     assert report["binaries"]["ffmpeg"]["installed"] is True
     assert report["binaries"]["ffprobe"]["installed"] is True
     assert report["binaries"]["yt-dlp"]["installed"] is True
-    assert "wikimedia" in report["sources"]["zero_key_ready"]
+    assert set(report["sources"]["zero_key_ready"]) == {"wikimedia", "nasa", "archive", "artic", "cleveland"}
     assert all(report["ffmpeg_filters"].values())
     assert report["mcp_server"]["ready"] is True
     assert report["unified_cli"]["ready"] is True

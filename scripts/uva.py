@@ -1,15 +1,19 @@
 #!/usr/bin/env python3
-"""Unified CLI entry point for Unlimited Video Asset.
+"""Unified CLI entry point for Unlimited Video Asset (v2.1).
 
 Usage:
   uva doctor [--json] [--network]
+  uva download <url-or-id> --out-dir <dir> [options]       # Smart router (YouTube/IG/TikTok/yt-dlp OR direct media URL)
+  uva reframe <input> --out <output> --aspect 9:16|16:9|1:1 [--fit contain|cover]
   uva analyze <video> [--pacing fast|medium|cinematic] [--contact-sheet ...] [--emit-manifest ...] [--json]
   uva sources
   uva search <query> [--type video|photo|audio] [--source auto|...] [--orientation ...] [--n 6] [--pretty]
   uva preview <asset-id> --out <file> [--json]
   uva get <asset-id> --out-dir <dir> [--name ...] [--force] [--json]
+  uva batch-get <id1> [id2 ...] --out-dir <dir> [--force] [--json]
+  uva fetch-url <direct-url> --out-dir <dir> [--name ...] [--license ...] [--json]
   uva cache [--stats | --clear]
-  uva yt <search|info|get|subs|transcript> ...
+  uva yt <search|info|formats|get|batch|subs|transcript> ...
   uva assemble <manifest.json> --out <output.mp4> [--auto-even] [--dry-run] [--qc-dir ...] [--force] [--json]
   uva credits <sources-dir> [--format youtube|markdown|json]
   uva mcp
@@ -17,6 +21,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from pathlib import Path
 
@@ -37,6 +42,37 @@ def _print_usage() -> None:
     print((__doc__ or "").strip())
 
 
+def _handle_download(rest: list[str]) -> int:
+    """Smart universal downloader: routes direct media URLs to fetch-url, everything else to yt-dlp get."""
+    if not rest or rest[0] in ("-h", "--help"):
+        print("Usage: uva download <url-or-ytdlp-id> --out-dir <dir> [yt-dlp or fetch-url flags]")
+        return 0
+    target = next((arg for arg in rest if not arg.startswith("-")), "")
+    if target and ytdlp_mod.is_direct_media_url(target):
+        return assets_mod.main(["fetch-url", *rest])
+    return ytdlp_mod.main(["get", *rest])
+
+
+def _handle_reframe(rest: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="uva reframe", description="Reframe any local video for social (9:16, 16:9, 1:1).")
+    parser.add_argument("input", help="Source video file")
+    parser.add_argument("--out", required=True, help="Output MP4 path")
+    parser.add_argument("--aspect", default="9:16", choices=list(ytdlp_mod.REFRAME_DIMS))
+    parser.add_argument("--fit", default="contain", choices=["contain", "cover"])
+    parser.add_argument("--json", action="store_true")
+    parsed = parser.parse_args(rest)
+    try:
+        dest = ytdlp_mod.reframe_video(Path(parsed.input), Path(parsed.out), aspect=parsed.aspect, fit=parsed.fit)
+        if parsed.json:
+            print(json.dumps({"path": str(dest), "aspect": parsed.aspect, "fit": parsed.fit}, indent=2))
+        else:
+            print(dest)
+        return 0
+    except Exception as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
+
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     if not args or args[0] in ("-h", "--help", "help"):
@@ -46,11 +82,15 @@ def main(argv: list[str] | None = None) -> int:
     cmd, rest = args[0], args[1:]
     if cmd == "doctor":
         return doctor_mod.main(rest)
+    if cmd == "download":
+        return _handle_download(rest)
+    if cmd == "reframe":
+        return _handle_reframe(rest)
     if cmd == "analyze":
         return analyze_mod.main(rest)
     if cmd == "sources":
         return assets_mod.main(["sources", *rest])
-    if cmd in ("search", "get", "preview", "cache"):
+    if cmd in ("search", "get", "batch-get", "fetch-url", "preview", "cache"):
         return assets_mod.main([cmd, *rest])
     if cmd in ("yt", "ytdlp"):
         return ytdlp_mod.main(rest)

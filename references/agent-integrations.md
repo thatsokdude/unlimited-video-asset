@@ -94,17 +94,21 @@ Or copy-paste into your MCP client:
 }
 ```
 
-### Available MCP Tools
-- `doctor_checkup` — verify `ffmpeg`, `ffprobe`, `yt-dlp`, filters, cache & optional live network check
+### Available MCP Tools (16)
+- `doctor_checkup` — verify `ffmpeg`, `ffprobe`, `yt-dlp`, filters, cache & optional live network checks (all 5 zero-key APIs)
 - `analyze_video` — probe dimensions/rotation/FPS/duration, scene cuts, silences, storyboard sheet & skeleton manifest
-- `list_asset_sources` — list zero-key + keyed sources and readiness
-- `search_assets` — parallel search across Wikimedia, NASA, Archive, Pexels, Pixabay, Unsplash
+- `list_asset_sources` — list all 10 sources (5 zero-key + 5 optional keyed) and readiness
+- `search_assets` — parallel search across Wikimedia, NASA, Archive, ArtIC, Cleveland Art, Pexels, Pixabay, Unsplash, Freesound, Giphy
 - `preview_asset` — fetch lightweight thumbnail before full download
 - `download_asset` — download chosen asset + log attribution
-- `ytdlp_search` — search YouTube (with `cc_only` filter)
-- `ytdlp_info` — inspect metadata, chapters & license for URL or `ytdlp:VIDEO_ID`
+- `fetch_direct_url` — download direct media URL with HTML rejection + attribution logging
+- `universal_download` — smart router for direct media URLs and YouTube/Instagram/TikTok/X/Reddit/Vimeo/etc.
+- `ytdlp_search` — search YouTube (supports `cc_only`, `sort`, `duration`)
+- `ytdlp_info` — inspect metadata, platform, chapters & license for URL or `ytdlp:VIDEO_ID`
+- `ytdlp_formats` — inspect available resolutions, codecs, FPS, and stream sizes
 - `ytdlp_transcript` — clean, deduplicated timestamped transcript with `find` keyword search
-- `ytdlp_download` — download exact `start`..`end` clip sections, full video, or audio
+- `ytdlp_download` — download YouTube (chapters, SponsorBlock, playlists), Instagram (carousels), TikTok, or web clips + optional 9:16/16:9/1:1 reframing
+- `ytdlp_batch` — resilient multi-URL download returning succeeded and failed lists
 - `assemble_cutaways` — render cutaways (Ken Burns, PiP, split, grades, credits, music bed, ducking, QC sheet)
 - `format_credits` — compile `SOURCES.json` into `youtube`, `markdown`, or `json` credits
 

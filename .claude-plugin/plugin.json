@@ -1,6 +1,6 @@
 {
   "name": "unlimited-video-asset",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Open-source AI agent skill, CLI, and MCP server for unlimited B-roll, zero-key public-domain archives, free stock libraries, yt-dlp clip fetching, video analysis, and pro cutaway assembly.",
   "author": {
     "name": "thatsokdude",

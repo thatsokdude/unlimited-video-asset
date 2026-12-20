@@ -5,21 +5,25 @@ This repository provides a **zero-Python-dependency** AI agent skill, unified CL
 ## Quick Commands
 
 ```bash
-# Environment checkup
+# Environment checkup (checks all 5 zero-key APIs + 5 optional keyed sources)
 python3 scripts/uva.py doctor --json
+
+# Smart universal download (YouTube chapters/SponsorBlock, IG carousels, TikTok H.264, or direct media URL)
+python3 scripts/uva.py download ytdlp:iufG3-wrFHA --chapter 2 --skip-sponsors --reframe 9:16 --out-dir broll/ --json
 
 # Analyze source video (honors mobile rotation) + emit starter manifest
 python3 scripts/uva.py analyze input.mp4 --pacing medium --contact-sheet work/storyboard.jpg --emit-manifest work/edit.json --json
 
-# Search zero-key + keyed stock libraries in parallel
+# Search 10 free asset sources (5 zero-key: wikimedia, nasa, archive, artic, cleveland)
 python3 scripts/uva.py search "aerial city night" --type video --orientation landscape --n 6 --pretty
-python3 scripts/uva.py preview wikimedia:123456 --out work/thumb.jpg
-python3 scripts/uva.py get wikimedia:123456 --out-dir broll/
+python3 scripts/uva.py search "vintage ocean" --type photo --source artic,cleveland,archive --n 4 --pretty
+python3 scripts/uva.py batch-get nasa:NHQ_001 wikimedia:123456 --out-dir broll/ --json
 
-# yt-dlp search, inspect, transcript keyword finder, and exact clip-range download
-python3 scripts/uva.py yt search "earth from space nasa" --cc-only --n 5 --json
+# yt-dlp search, inspect, formats, transcript keyword finder, and batch downloading
+python3 scripts/uva.py yt search "earth from space nasa" --cc-only --sort date --duration short --n 5 --json
+python3 scripts/uva.py yt formats ytdlp:VIDEO_ID --json
 python3 scripts/uva.py yt transcript ytdlp:VIDEO_ID --find orbit --json
-python3 scripts/uva.py yt get ytdlp:VIDEO_ID --start 00:00:26 --end 00:00:34 --out-dir broll/
+python3 scripts/uva.py yt batch @urls.txt --out-dir broll/ --compat editor --skip-sponsors --json
 
 # Validate & assemble cutaways (grades, credits, music bed, Ken Burns, PiP, split, fades, ducking)
 python3 scripts/uva.py assemble work/edit.json --out output/final.mp4 --dry-run

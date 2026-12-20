@@ -2,8 +2,9 @@
 """Zero-dependency MCP (Model Context Protocol) stdio server for Unlimited Video Asset.
 
 Speaks JSON-RPC 2.0 over newline-delimited stdin/stdout (protocolVersion 2024-11-05).
-Works out of the box with Claude Desktop, Cursor, Windsurf, VS Code Copilot,
-Antigravity, Zed, Continue, and any MCP-compatible AI agent.
+Exposes 16 typed tools covering 10 free asset sources, smart social media downloading
+(YouTube, Instagram, TikTok, X, Reddit, Vimeo, SoundCloud), direct URL fetching,
+transcript keyword search, video analysis, cutaway assembly, and credit formatting.
 
 Run:
   python3 scripts/mcp_server.py
@@ -30,16 +31,16 @@ import ytdlp_fetch as ytdlp_mod
 from _common import format_credits
 
 PROTOCOL_VERSION = "2024-11-05"
-SERVER_INFO = {"name": "unlimited-video-asset", "version": "2.0.0"}
+SERVER_INFO = {"name": "unlimited-video-asset", "version": "2.1.0"}
 
 TOOLS: list[dict[str, Any]] = [
     {
         "name": "doctor_checkup",
-        "description": "Check Python, ffmpeg, ffprobe, yt-dlp, FFmpeg filters, cache writability, and asset source readiness.",
+        "description": "Check Python, ffmpeg, ffprobe, yt-dlp, FFmpeg filters, cache writability, and all 10 asset sources.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "network": {"type": "boolean", "description": "Also test live reachability of zero-key APIs.", "default": False},
+                "network": {"type": "boolean", "description": "Also test live reachability of all 5 zero-key APIs.", "default": False},
             },
             "additionalProperties": False,
         },
@@ -62,16 +63,16 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "list_asset_sources",
-        "description": "List all stock and zero-key public-domain asset sources and whether their API keys are configured.",
+        "description": "List all 10 free asset sources (5 zero-key + 5 optional keyed) and whether each is ready.",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
         "name": "search_assets",
-        "description": "Search Wikimedia Commons, NASA, Internet Archive (zero-key) plus configured Pexels, Pixabay, and Unsplash in parallel.",
+        "description": "Parallel search across Wikimedia, NASA, Internet Archive, ArtIC, Cleveland Art (zero-key) plus configured Pexels, Pixabay, Unsplash, Freesound, and Giphy.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "query": {"type": "string", "description": "Concrete visual description query."},
+                "query": {"type": "string", "description": "Concrete visual or audio description query."},
                 "type": {"type": "string", "enum": ["video", "photo", "audio"], "default": "video"},
                 "source": {"type": "string", "default": "auto", "description": "Comma-separated sources or 'auto'."},
                 "orientation": {"type": "string", "enum": ["any", "landscape", "portrait", "square"], "default": "any"},
@@ -112,14 +113,59 @@ TOOLS: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "fetch_direct_url",
+        "description": "Download any direct internet media URL (rejecting HTML webpages) with content-type extension detection and attribution logging.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "url": {"type": "string"},
+                "out_dir": {"type": "string"},
+                "name": {"type": "string"},
+                "title": {"type": "string"},
+                "author": {"type": "string"},
+                "license": {"type": "string"},
+                "force": {"type": "boolean", "default": False},
+            },
+            "required": ["url", "out_dir"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "universal_download",
+        "description": "Smart URL downloader: routes direct media URLs to fetch_direct_url and YouTube/Instagram/TikTok/X/Reddit/Vimeo/etc. to yt-dlp with editor-friendly H.264/AAC defaults.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "url": {"type": "string", "description": "Direct media URL, social media URL, or shorthand ytdlp:VIDEO_ID."},
+                "out_dir": {"type": "string"},
+                "start": {"type": "string"},
+                "end": {"type": "string"},
+                "chapter": {"type": "string"},
+                "max_height": {"type": "integer", "default": 1080},
+                "compat": {"type": "string", "enum": ["editor", "best"], "default": "editor"},
+                "skip_sponsors": {"type": "boolean", "default": False},
+                "reframe": {"type": "string", "enum": ["9:16", "16:9", "1:1"]},
+                "reframe_fit": {"type": "string", "enum": ["contain", "cover"], "default": "contain"},
+                "audio_only": {"type": "boolean", "default": False},
+                "cookies": {"type": "string"},
+                "name": {"type": "string"},
+                "force": {"type": "boolean", "default": False},
+            },
+            "required": ["url", "out_dir"],
+            "additionalProperties": False,
+        },
+    },
+    {
         "name": "ytdlp_search",
-        "description": "Search YouTube via yt-dlp (supports cc_only for Creative Commons videos).",
+        "description": "Search YouTube via yt-dlp (supports cc_only, sort, and duration bucket).",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "query": {"type": "string"},
                 "n": {"type": "integer", "minimum": 1, "maximum": 25, "default": 6},
                 "cc_only": {"type": "boolean", "default": False},
+                "sort": {"type": "string", "enum": ["relevance", "date"], "default": "relevance"},
+                "duration": {"type": "string", "enum": ["any", "short", "medium", "long"], "default": "any"},
                 "min_duration": {"type": "number"},
                 "max_duration": {"type": "number"},
             },
@@ -129,7 +175,19 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "ytdlp_info",
-        "description": "Inspect metadata, duration, resolution, license, and chapters for a URL or ytdlp:VIDEO_ID.",
+        "description": "Inspect metadata, platform, duration, resolution, license, and chapters for a URL or ytdlp:VIDEO_ID.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "url": {"type": "string", "description": "Video URL or shorthand ytdlp:VIDEO_ID."},
+            },
+            "required": ["url"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "ytdlp_formats",
+        "description": "List available video/audio resolutions, codecs, FPS, and stream sizes for a URL or ytdlp:VIDEO_ID.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -158,7 +216,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "ytdlp_download",
-        "description": "Download a video, audio track, or exact start/end clip range using yt-dlp and record provenance.",
+        "description": "Download YouTube (incl. chapters, SponsorBlock, playlists), Instagram (incl. carousels), TikTok, or web clips with optional 9:16/16:9/1:1 reframing.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -166,7 +224,15 @@ TOOLS: list[dict[str, Any]] = [
                 "out_dir": {"type": "string"},
                 "start": {"type": "string", "description": "Start timestamp (seconds or HH:MM:SS)."},
                 "end": {"type": "string", "description": "End timestamp (seconds or HH:MM:SS)."},
+                "chapter": {"type": "string", "description": "1-based chapter index or title substring."},
                 "max_height": {"type": "integer", "default": 1080},
+                "compat": {"type": "string", "enum": ["editor", "best"], "default": "editor"},
+                "skip_sponsors": {"type": "boolean", "default": False},
+                "reframe": {"type": "string", "enum": ["9:16", "16:9", "1:1"]},
+                "reframe_fit": {"type": "string", "enum": ["contain", "cover"], "default": "contain"},
+                "playlist": {"type": "boolean", "default": False},
+                "max_downloads": {"type": "integer"},
+                "cookies": {"type": "string"},
                 "audio_only": {"type": "boolean", "default": False},
                 "audio_format": {"type": "string", "enum": ["mp3", "wav", "m4a", "opus"], "default": "mp3"},
                 "no_audio": {"type": "boolean", "default": False},
@@ -174,6 +240,27 @@ TOOLS: list[dict[str, Any]] = [
                 "force": {"type": "boolean", "default": False},
             },
             "required": ["url", "out_dir"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "ytdlp_batch",
+        "description": "Resilient batch download of multiple social/web URLs returning per-item succeeded and failed lists.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "urls": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+                "out_dir": {"type": "string"},
+                "max_height": {"type": "integer", "default": 1080},
+                "compat": {"type": "string", "enum": ["editor", "best"], "default": "editor"},
+                "skip_sponsors": {"type": "boolean", "default": False},
+                "reframe": {"type": "string", "enum": ["9:16", "16:9", "1:1"]},
+                "reframe_fit": {"type": "string", "enum": ["contain", "cover"], "default": "contain"},
+                "audio_only": {"type": "boolean", "default": False},
+                "cookies": {"type": "string"},
+                "force": {"type": "boolean", "default": False},
+            },
+            "required": ["urls", "out_dir"],
             "additionalProperties": False,
         },
     },
@@ -218,6 +305,43 @@ def _capture_cli(fn, argv: list[str]) -> tuple[int, str, str]:
     return rc, out_buf.getvalue(), err_buf.getvalue()
 
 
+def _ytdlp_dl_args(args: dict[str, Any]) -> list[str]:
+    argv = ["get", str(args["url"]), "--out-dir", str(args["out_dir"]), "--json"]
+    if args.get("start") is not None:
+        argv.extend(["--start", str(args["start"])])
+    if args.get("end") is not None:
+        argv.extend(["--end", str(args["end"])])
+    if args.get("chapter") is not None:
+        argv.extend(["--chapter", str(args["chapter"])])
+    if args.get("max_height") is not None:
+        argv.extend(["--max-height", str(args["max_height"])])
+    if args.get("compat"):
+        argv.extend(["--compat", str(args["compat"])])
+    if args.get("skip_sponsors"):
+        argv.append("--skip-sponsors")
+    if args.get("reframe"):
+        argv.extend(["--reframe", str(args["reframe"])])
+    if args.get("reframe_fit"):
+        argv.extend(["--reframe-fit", str(args["reframe_fit"])])
+    if args.get("playlist"):
+        argv.append("--playlist")
+    if args.get("max_downloads") is not None:
+        argv.extend(["--max-downloads", str(args["max_downloads"])])
+    if args.get("cookies"):
+        argv.extend(["--cookies", str(args["cookies"])])
+    if args.get("audio_only"):
+        argv.append("--audio-only")
+    if args.get("audio_format"):
+        argv.extend(["--audio-format", str(args["audio_format"])])
+    if args.get("no_audio"):
+        argv.append("--no-audio")
+    if args.get("name"):
+        argv.extend(["--name", str(args["name"])])
+    if args.get("force"):
+        argv.append("--force")
+    return argv
+
+
 def call_tool(name: str, args: dict[str, Any]) -> tuple[str, bool]:
     """Execute an MCP tool and return (text_content, is_error)."""
     try:
@@ -252,23 +376,50 @@ def call_tool(name: str, args: dict[str, Any]) -> tuple[str, bool]:
             return json.dumps(data, indent=2), False
 
         if name == "preview_asset":
-            rc, out, err = _capture_cli(
-                assets_mod.main,
-                ["preview", str(args["id"]), "--out", str(args["out"]), "--json"],
-            )
+            rc, out, err = _capture_cli(assets_mod.main, ["preview", str(args["id"]), "--out", str(args["out"]), "--json"])
             return (out if rc == 0 else err or out), rc != 0
 
         if name == "download_asset":
-            argv = ["get", str(args["id"]), "--out-dir", str(args["out_dir"]), "--json"]
-            if args.get("name"):
-                argv.extend(["--name", str(args["name"])])
-            if args.get("force"):
-                argv.append("--force")
-            rc, out, err = _capture_cli(assets_mod.main, argv)
+            data = assets_mod.download_cached_asset(
+                str(args["id"]),
+                Path(args["out_dir"]),
+                name=args.get("name"),
+                force=bool(args.get("force", False)),
+            )
+            return json.dumps(data, indent=2), False
+
+        if name == "fetch_direct_url":
+            data = assets_mod.fetch_direct_url(
+                str(args["url"]),
+                Path(args["out_dir"]),
+                name=args.get("name"),
+                title=args.get("title"),
+                author=args.get("author"),
+                license_text=args.get("license"),
+                force=bool(args.get("force", False)),
+            )
+            return json.dumps(data, indent=2), False
+
+        if name == "universal_download":
+            url = str(args["url"])
+            if ytdlp_mod.is_direct_media_url(url):
+                data = assets_mod.fetch_direct_url(
+                    url,
+                    Path(args["out_dir"]),
+                    name=args.get("name"),
+                    force=bool(args.get("force", False)),
+                )
+                return json.dumps(data, indent=2), False
+            rc, out, err = _capture_cli(ytdlp_mod.main, _ytdlp_dl_args(args))
             return (out if rc == 0 else err or out), rc != 0
 
         if name == "ytdlp_search":
-            argv = ["search", str(args["query"]), "--n", str(args.get("n", 6)), "--json"]
+            argv = [
+                "search", str(args["query"]), "--n", str(args.get("n", 6)),
+                "--sort", str(args.get("sort", "relevance")),
+                "--duration", str(args.get("duration", "any")),
+                "--json",
+            ]
             if args.get("cc_only"):
                 argv.append("--cc-only")
             if args.get("min_duration") is not None:
@@ -282,16 +433,16 @@ def call_tool(name: str, args: dict[str, Any]) -> tuple[str, bool]:
             rc, out, err = _capture_cli(ytdlp_mod.main, ["info", str(args["url"]), "--json"])
             return (out if rc == 0 else err or out), rc != 0
 
+        if name == "ytdlp_formats":
+            rc, out, err = _capture_cli(ytdlp_mod.main, ["formats", str(args["url"]), "--json"])
+            return (out if rc == 0 else err or out), rc != 0
+
         if name == "ytdlp_transcript":
             argv = [
-                "transcript",
-                str(args["url"]),
-                "--lang",
-                str(args.get("lang", "en")),
-                "--context",
-                str(args.get("context", 1)),
-                "--max-lines",
-                str(args.get("max_lines", 120)),
+                "transcript", str(args["url"]),
+                "--lang", str(args.get("lang", "en")),
+                "--context", str(args.get("context", 1)),
+                "--max-lines", str(args.get("max_lines", 120)),
                 "--json",
             ]
             if args.get("find"):
@@ -302,25 +453,29 @@ def call_tool(name: str, args: dict[str, Any]) -> tuple[str, bool]:
             return (out if rc == 0 else err or out), rc != 0
 
         if name == "ytdlp_download":
-            argv = ["get", str(args["url"]), "--out-dir", str(args["out_dir"]), "--json"]
-            if args.get("start") is not None:
-                argv.extend(["--start", str(args["start"])])
-            if args.get("end") is not None:
-                argv.extend(["--end", str(args["end"])])
+            rc, out, err = _capture_cli(ytdlp_mod.main, _ytdlp_dl_args(args))
+            return (out if rc == 0 else err or out), rc != 0
+
+        if name == "ytdlp_batch":
+            argv = ["batch", *[str(u) for u in args["urls"]], "--out-dir", str(args["out_dir"]), "--json"]
             if args.get("max_height") is not None:
                 argv.extend(["--max-height", str(args["max_height"])])
+            if args.get("compat"):
+                argv.extend(["--compat", str(args["compat"])])
+            if args.get("skip_sponsors"):
+                argv.append("--skip-sponsors")
+            if args.get("reframe"):
+                argv.extend(["--reframe", str(args["reframe"])])
+            if args.get("reframe_fit"):
+                argv.extend(["--reframe-fit", str(args["reframe_fit"])])
             if args.get("audio_only"):
                 argv.append("--audio-only")
-            if args.get("audio_format"):
-                argv.extend(["--audio-format", str(args["audio_format"])])
-            if args.get("no_audio"):
-                argv.append("--no-audio")
-            if args.get("name"):
-                argv.extend(["--name", str(args["name"])])
+            if args.get("cookies"):
+                argv.extend(["--cookies", str(args["cookies"])])
             if args.get("force"):
                 argv.append("--force")
             rc, out, err = _capture_cli(ytdlp_mod.main, argv)
-            return (out if rc == 0 else err or out), rc != 0
+            return (out if out else err), rc != 0
 
         if name == "assemble_cutaways":
             data = assemble_mod.run(
@@ -348,7 +503,6 @@ def handle_message(msg: dict[str, Any]) -> dict[str, Any] | None:
     params = msg.get("params") or {}
 
     if req_id is None:
-        # Notification (e.g., notifications/initialized) — no response required
         return None
 
     if method == "initialize":
@@ -402,11 +556,7 @@ def main(_argv: list[str] | None = None) -> int:
         try:
             msg = json.loads(raw)
         except json.JSONDecodeError:
-            err = {
-                "jsonrpc": "2.0",
-                "id": None,
-                "error": {"code": -32700, "message": "Parse error"},
-            }
+            err = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}
             sys.stdout.write(json.dumps(err) + "\n")
             sys.stdout.flush()
             continue

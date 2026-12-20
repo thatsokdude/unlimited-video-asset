@@ -1,13 +1,13 @@
 ---
 name: unlimited-video-asset
-description: Source unlimited B-roll, stock footage, archival clips, photos, and yt-dlp web clips (Wikimedia Commons, Internet Archive, NASA, Pixabay, Pexels, Unsplash, YouTube & 1,000+ yt-dlp sites), search transcripts for exact quote timestamps, analyze source videos (including rotated mobile video), and assemble pro-grade cutaways (full-frame, blurred-background contain, Ken Burns photos, PiP, split-screen, fades, speed, color grading, credit burn-in, music beds, audio ducking) with zero Python dependencies. Works as a SKILL.md skill, unified CLI (uva), or MCP stdio server.
+description: Download social media & web videos (YouTube incl. Shorts/playlists/chapters/SponsorBlock/formats/transcripts, Instagram Reels & carousels, TikTok watermark-free H.264, X, Reddit, Vimeo, SoundCloud & 1,000+ yt-dlp sites) or direct media URLs; search 10 free asset sources (5 zero-key: Wikimedia, NASA, Internet Archive, Art Institute of Chicago, Cleveland Museum of Art; + 5 optional keyed: Pexels, Pixabay, Unsplash, Freesound, Giphy); reframe to 9:16/16:9/1:1; analyze videos; and assemble pro-grade cutaways with zero Python dependencies. Works as a SKILL.md skill, unified CLI (uva), or MCP stdio server (16 tools).
 ---
 
-# Unlimited Video Asset (v2.0)
+# Unlimited Video Asset (v2.1)
 
-An all-in-one video asset sourcing, `yt-dlp` clip & transcript fetching, video analysis, and cutaway assembly toolkit for AI agents. Works **out of the box with zero API keys** via public-domain & Creative Commons libraries (**Wikimedia Commons, Internet Archive, NASA**) and **`yt-dlp`**, and unlocks stock catalogs when optional free API keys (`PEXELS_API_KEY`, `PIXABAY_API_KEY`, `UNSPLASH_ACCESS_KEY`) are set.
+An all-in-one **social media video downloader**, **10-source free internet asset engine**, **video analyzer**, and **cutaway assembler** for AI agents. Works **out of the box with zero API keys** via 5 open-access archives (**Wikimedia Commons, NASA, Internet Archive, Art Institute of Chicago, Cleveland Museum of Art**) plus **`yt-dlp`** and **direct URL fetching**, and unlocks 5 more catalogs when optional free API keys are set (`PEXELS_API_KEY`, `PIXABAY_API_KEY`, `UNSPLASH_ACCESS_KEY`, `FREESOUND_API_KEY`, `GIPHY_API_KEY`).
 
-> `<SKILL_DIR>` refers to the folder where this skill is installed. You can invoke either individual scripts (`<SKILL_DIR>/scripts/<script>.py`), the unified CLI (`python3 <SKILL_DIR>/scripts/uva.py`), or the zero-dependency MCP server (`python3 <SKILL_DIR>/scripts/mcp_server.py` — see [references/agent-integrations.md](references/agent-integrations.md)).
+> `<SKILL_DIR>` refers to the folder where this skill is installed. Invoke via `python3 <SKILL_DIR>/scripts/uva.py`, individual scripts, or the zero-dependency MCP server (`python3 <SKILL_DIR>/scripts/mcp_server.py` — 16 tools; see [references/agent-integrations.md](references/agent-integrations.md)).
 
 ## 0. Run an Environment Checkup First
 
@@ -15,92 +15,67 @@ An all-in-one video asset sourcing, `yt-dlp` clip & transcript fetching, video a
 python3 <SKILL_DIR>/scripts/uva.py doctor --json
 ```
 
-Verifies `ffmpeg`, `ffprobe`, `yt-dlp`, required & optional filters (`drawtext`, `afade`, `eq`, `colorbalance`), cache writability, MCP readiness, and configured API sources.
+Verifies `ffmpeg`, `ffprobe`, `yt-dlp`, required & optional filters, cache writability, MCP readiness, and all 10 asset sources.
 
-## 1. Analyze the Source Video & Generate a Starter Plan
+## 1. Universal Video & Social Media Downloader (`uva download` / `uva yt`)
 
-Read [references/workflow-guide.md](references/workflow-guide.md) for the complete creative workflow.
-
-```bash
-python3 <SKILL_DIR>/scripts/uva.py analyze path/to/video.mp4 \
-  --pacing medium \
-  --contact-sheet work/source-storyboard.jpg \
-  --emit-manifest work/edit.json \
-  --json
-```
-
-Honors mobile rotation metadata (vertical iPhone/Android clips), detects scene changes and silence intervals, suggests non-overlapping cutaway slots, and writes a ready-to-fill skeleton `work/edit.json`. Never fabricate footage claims or present stock/archival clips as filmed by the creator.
-
-## 2. Source Video, Photo & Audio Assets
-
-### A. Parallel Multi-Source Free Stock & Public-Domain Search
+### Smart Router (`uva download`)
+Automatically detects whether the input is a **direct media URL** (`.mp4`, `.jpg`, `.png`, `.mp3`, etc. — downloaded safely with HTML rejection) or a **social/web video** (YouTube, Instagram, TikTok, X, Reddit, Vimeo, Twitch, SoundCloud, etc. — fetched via `yt-dlp` with **editor-friendly H.264/AAC MP4** defaults):
 
 ```bash
-# Search keyless public-domain archives + any configured stock APIs in parallel
-python3 <SKILL_DIR>/scripts/uva.py search "aerial city night skyline" \
-  --type video \
-  --orientation landscape \
-  --min-duration 3 \
-  --n 6 --pretty
+# YouTube: exact chapter, SponsorBlock sponsor removal, and 9:16 reframing for Shorts/Reels
+python3 <SKILL_DIR>/scripts/uva.py download ytdlp:iufG3-wrFHA \
+  --chapter 2 \
+  --skip-sponsors \
+  --reframe 9:16 --reframe-fit contain \
+  --out-dir broll/ --json
 
-# Optional: fetch only the lightweight preview thumbnail to inspect visually first
-python3 <SKILL_DIR>/scripts/uva.py preview wikimedia:123456 --out work/thumb.jpg
-
-# Download only chosen asset(s) — deduplicated attribution logged to broll/SOURCES.md & SOURCES.json
-python3 <SKILL_DIR>/scripts/uva.py get pexels:123456 --out-dir broll/
-
-# Inspect or clear the 24h search lookup cache
-python3 <SKILL_DIR>/scripts/uva.py cache --stats
-```
-
-### B. Universal Web Video, Audio, Transcript & Clip-Range Fetching (`yt-dlp`)
-
-Supports full URLs AND shorthand `ytdlp:VIDEO_ID` returned by `search`:
-
-```bash
-# Search YouTube (prefer --cc-only for Creative Commons reusable footage)
-python3 <SKILL_DIR>/scripts/uva.py yt search "earth from space nasa" --cc-only --n 6 --json
-
-# Inspect metadata (duration, license, chapters, resolution, available subtitles)
-python3 <SKILL_DIR>/scripts/uva.py yt info ytdlp:iufG3-wrFHA --json
-
-# Find exact spoken moments with clean, deduplicated timestamped transcript search
+# YouTube: inspect all resolutions/codecs first, or search transcripts for exact quote timestamps
+python3 <SKILL_DIR>/scripts/uva.py yt search "earth from space nasa" --cc-only --sort date --duration short --n 5 --json
+python3 <SKILL_DIR>/scripts/uva.py yt formats ytdlp:iufG3-wrFHA --json
 python3 <SKILL_DIR>/scripts/uva.py yt transcript ytdlp:iufG3-wrFHA --find earth --json
 
-# Download ONLY the exact seconds you need (fast, tiny download!)
-python3 <SKILL_DIR>/scripts/uva.py yt get ytdlp:iufG3-wrFHA \
-  --start 00:00:26 --end 00:00:34 \
-  --max-height 1080 \
-  --out-dir broll/
+# Instagram (auto-downloads multi-slide carousels; pass --single for one item)
+python3 <SKILL_DIR>/scripts/uva.py download "https://www.instagram.com/p/CODE/" --out-dir broll/
+
+# TikTok (prefers watermark-free H.264 MP4)
+python3 <SKILL_DIR>/scripts/uva.py download "https://www.tiktok.com/@user/video/123" --out-dir broll/
+
+# Direct media URL from anywhere on the internet (rejects HTML pages cleanly)
+python3 <SKILL_DIR>/scripts/uva.py download "https://example.com/footage.mp4" --out-dir broll/ --json
+
+# Resilient batch download from multiple URLs or a text file
+python3 <SKILL_DIR>/scripts/uva.py yt batch @urls.txt --out-dir broll/ --compat editor --skip-sponsors --json
+
+# Reframe any local video into 9:16, 16:9, or 1:1
+python3 <SKILL_DIR>/scripts/uva.py reframe clip.mp4 --out clip-vertical.mp4 --aspect 9:16 --fit contain
 ```
 
-See [references/sources-and-licensing.md](references/sources-and-licensing.md) for license guidance. Non-open licenses are automatically tagged `[REVIEW LICENSE]` in `SOURCES.md`.
+If a platform requires authentication or hits rate limits, pass `--cookies-from-browser chrome` (or `firefox`/`safari`) or `--cookies cookies.txt`, and `--rate-limit 2M`.
 
-## 3. Assemble Cutaways into the Video
-
-Full schema and creative recipes are in [references/manifest-schema.md](references/manifest-schema.md).
-
-Features supported in `edit.json`:
-- **Video or Still Photo**: Still images (`.jpg`, `.png`, `.webp`) animate with Ken Burns `motion` (`zoom-in`, `zoom-out`, `pan-left`, `pan-right`, `static`).
-- **Layouts (`layout`)**: `full`, `pip-tr`, `pip-tl`, `pip-br`, `pip-bl`, `split-left`, `split-right`, `split-top`, `split-bottom`.
-- **Fit Modes (`fit`)**: `cover` (center-crop) or `contain` (letterbox over blurred background — ideal for 16:9 clips inside 9:16 vertical shorts).
-- **Color Grading (`grade`)**: `none`, `cinematic`, `vintage`, `bw`, `vibrant`, `cool`.
-- **Credit Burn-In (`credit`)**: Optional on-screen label pill (e.g. `"Footage: NASA"`, `"credit_position": "bl"`). Auto-skips cleanly if FFmpeg lacks `drawtext`.
-- **Transitions & Timing**: `cut` or `fade` (`transition_duration`), `source_start`, `duration`, `speed`, `loop`. Back-to-back zero-gap cutaways are cleanly frame-isolated.
-- **Audio & Music Bed**: When muted with no `music`, original audio is **bit-for-bit untouched** (`-c:a copy`). Enable `audio_volume` + `duck_original` on cutaways or add top-level `"music": {"file": "bgm.mp3", "volume": 0.12, "loop": true, "fade_in": 1.0, "fade_out": 2.0}` for automatic normalized mixing.
-- **Mobile & Odd Sizes**: Honors mobile rotation metadata automatically; pass `--auto-even` (or `"auto_even": true`) to pad odd source dimensions by 1px for H.264 compatibility.
-
-Validate first with `--dry-run`, then render and generate QC frames:
+## 2. Search & Batch-Download Free Internet Assets (10 Sources)
 
 ```bash
-python3 <SKILL_DIR>/scripts/uva.py assemble work/edit.json --out output/final.mp4 --dry-run
-python3 <SKILL_DIR>/scripts/uva.py assemble work/edit.json --out output/final.mp4 --qc-dir work/qc/
+# Search 5 zero-key archives + any configured API keys in parallel
+python3 <SKILL_DIR>/scripts/uva.py search "ocean waves" --type video --orientation landscape --n 6 --pretty
+python3 <SKILL_DIR>/scripts/uva.py search "vintage ocean" --type photo --source artic,cleveland,archive --n 4 --pretty
+python3 <SKILL_DIR>/scripts/uva.py search "rain ambience" --type audio --n 5 --pretty
+
+# Preview thumbnail before full download, or download multiple IDs in parallel
+python3 <SKILL_DIR>/scripts/uva.py preview wikimedia:123456 --out work/thumb.jpg
+python3 <SKILL_DIR>/scripts/uva.py get nasa:NHQ_001 --out-dir broll/
+python3 <SKILL_DIR>/scripts/uva.py batch-get nasa:NHQ_001 wikimedia:42 artic:889 --out-dir broll/ --json
 ```
 
-## 4. Visual QC & Export Credits
+See [references/sources-and-licensing.md](references/sources-and-licensing.md) for all 10 sources and attribution rules.
 
-1. Inspect `work/qc/qc-sheet.jpg` (or individual before/mid/after frames) to verify framing, orientation, color grade, and credits.
-2. Export copy-pasteable attribution credits for the creator's description:
-   ```bash
-   python3 <SKILL_DIR>/scripts/uva.py credits broll/ --format youtube
-   ```
+## 3. Analyze & Assemble Cutaways
+
+Read [references/workflow-guide.md](references/workflow-guide.md) and [references/manifest-schema.md](references/manifest-schema.md) for full details.
+
+```bash
+python3 <SKILL_DIR>/scripts/uva.py analyze input.mp4 --pacing medium --contact-sheet work/storyboard.jpg --emit-manifest work/edit.json --json
+python3 <SKILL_DIR>/scripts/uva.py assemble work/edit.json --out output/final.mp4 --dry-run
+python3 <SKILL_DIR>/scripts/uva.py assemble work/edit.json --out output/final.mp4 --qc-dir work/qc/
+python3 <SKILL_DIR>/scripts/uva.py credits broll/ --format youtube
+```
